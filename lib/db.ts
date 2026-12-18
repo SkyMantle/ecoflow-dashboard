@@ -2,6 +2,7 @@ import { createHash, randomUUID, scryptSync, timingSafeEqual } from 'crypto'
 import { mkdirSync } from 'fs'
 import path from 'path'
 import { DatabaseSync } from 'node:sqlite'
+import { neon } from '@neondatabase/serverless'
 
 export interface UserRecord {
 	id: string
@@ -29,6 +30,15 @@ export interface AuditEntry {
 	ok: number
 }
 
+export interface PowerSampleRow {
+	at: number
+	kind: string
+	soc: number | null
+	watts_in: number | null
+	watts_out: number | null
+	charging: number | null
+}
+
 type Statement = {
 	get(...params: unknown[]): unknown
 	all(...params: unknown[]): unknown[]
@@ -40,12 +50,107 @@ type SqliteDatabase = {
 	prepare(sql: string): Statement
 }
 
-const globalForDb = globalThis as unknown as { ecoflowDb?: SqliteDatabase }
+const globalForDb = globalThis as unknown as {
+	ecoflowDb?: SqliteDatabase
+	neonReady?: Promise<void>
+	sqliteReady?: Promise<void>
+}
 
-function openDatabase(): SqliteDatabase {
+function usesNeon() {
+	return Boolean(process.env.DATABASE_URL)
+}
+
+function postgres(text: string) {
+	let index = 0
+	return text.replace(/\?/g, () => `$${++index}`)
+}
+
+async function ensureNeon() {
+	if (!usesNeon()) return
+	if (!globalForDb.neonReady) globalForDb.neonReady = initNeon()
+	await globalForDb.neonReady
+}
+
+async function initNeon() {
+	const sql = neon(process.env.DATABASE_URL!)
+	const statements = [
+		`create table if not exists users (
+			id text primary key,
+			email text not null unique,
+			name text not null,
+			role text not null,
+			status text not null default 'active',
+			password_hash text,
+			google_sub text unique,
+			created_at bigint not null
+		)`,
+		`create table if not exists sessions (
+			token_hash text primary key,
+			user_id text not null,
+			expires_at bigint not null
+		)`,
+		`create table if not exists hidden_devices (
+			sn text primary key,
+			hidden_by text not null,
+			hidden_at bigint not null
+		)`,
+		`create table if not exists power_samples (
+			id bigint generated always as identity primary key,
+			sn text not null,
+			at bigint not null,
+			kind text not null,
+			soc double precision,
+			watts_in double precision,
+			watts_out double precision,
+			charging integer
+		)`,
+		`create index if not exists power_samples_sn_at on power_samples (sn, at)`,
+		`create table if not exists audit_log (
+			id bigint generated always as identity primary key,
+			at bigint not null,
+			user_id text,
+			email text not null,
+			action text not null,
+			sn text,
+			detail text,
+			ok integer not null
+		)`,
+	]
+	for (const statement of statements) await sql.query(statement)
+	await seedAdmin(async (text, params) => (await sql.query(postgres(text), params)) as Record<string, unknown>[])
+}
+
+async function many<T>(text: string, params: unknown[] = []): Promise<T[]> {
+	if (usesNeon()) {
+		await ensureNeon()
+		const sql = neon(process.env.DATABASE_URL!)
+		return (await sql.query(postgres(text), params)) as T[]
+	}
+	openSqlite()
+	await globalForDb.sqliteReady
+	return openSqlite().prepare(text).all(...params) as T[]
+}
+
+async function one<T>(text: string, params: unknown[] = []): Promise<T | undefined> {
+	const result = await many<T>(text, params)
+	return result[0]
+}
+
+async function run(text: string, params: unknown[] = []) {
+	if (usesNeon()) {
+		await ensureNeon()
+		const sql = neon(process.env.DATABASE_URL!)
+		await sql.query(postgres(text), params)
+		return
+	}
+	openSqlite()
+	await globalForDb.sqliteReady
+	openSqlite().prepare(text).run(...params)
+}
+
+function openSqlite(): SqliteDatabase {
 	if (globalForDb.ecoflowDb) {
-		ensureStatusColumn(globalForDb.ecoflowDb)
-		ensurePowerSamples(globalForDb.ecoflowDb)
+		ensureSqliteColumns(globalForDb.ecoflowDb)
 		return globalForDb.ecoflowDb
 	}
 	const directory = path.join(process.cwd(), 'data')
@@ -93,14 +198,22 @@ function openDatabase(): SqliteDatabase {
 			ok integer not null
 		);
 	`)
-	ensureStatusColumn(db)
-	ensurePowerSamples(db)
+	ensureSqliteColumns(db)
 	globalForDb.ecoflowDb = db
-	ensureAdmin(db)
+	globalForDb.sqliteReady = seedAdmin(async (text, params) => {
+		const statement = db.prepare(text)
+		if (/^\s*select/i.test(text)) return statement.all(...params) as Record<string, unknown>[]
+		statement.run(...params)
+		return []
+	})
 	return db
 }
 
-function ensurePowerSamples(db: SqliteDatabase) {
+function ensureSqliteColumns(db: SqliteDatabase) {
+	const columns = db.prepare('pragma table_info(users)').all() as { name: string }[]
+	if (!columns.some(column => column.name === 'status')) {
+		db.exec(`alter table users add column status text not null default 'active'`)
+	}
 	db.exec(`
 		create table if not exists power_samples (
 			id integer primary key autoincrement,
@@ -116,32 +229,28 @@ function ensurePowerSamples(db: SqliteDatabase) {
 	`)
 }
 
-function ensureStatusColumn(db: SqliteDatabase) {
-	const columns = db.prepare('pragma table_info(users)').all() as { name: string }[]
-	if (!columns.some(column => column.name === 'status')) {
-		db.exec(`alter table users add column status text not null default 'active'`)
-	}
-}
-
-function ensureAdmin(db: SqliteDatabase) {
+async function seedAdmin(
+	query: (text: string, params: unknown[]) => Promise<Record<string, unknown>[]>,
+) {
 	const email = process.env.ADMIN_EMAIL?.trim().toLowerCase()
 	const password = process.env.ADMIN_PASSWORD
 	if (!email || !password || password.length < 8) return
-	const existing = db
-		.prepare('select id, role from users where email = ?')
-		.get(email) as { id: string; role: string } | undefined
+	const existing = (
+		await query('select id, role from users where email = ?', [email])
+	)[0] as { id: string; role: string } | undefined
 	const passwordHash = hashPassword(password)
 	if (!existing) {
-		db.prepare(
+		await query(
 			`insert into users (id, email, name, role, status, password_hash, google_sub, created_at)
 			 values (?, ?, ?, 'admin', 'active', ?, null, ?)`,
-		).run(randomUUID(), email, 'Адміністратор', passwordHash, Date.now())
+			[randomUUID(), email, 'Адміністратор', passwordHash, Date.now()],
+		)
 		return
 	}
-	db.prepare(`update users set role = 'admin', password_hash = ? where id = ?`).run(
+	await query(`update users set role = 'admin', password_hash = ? where id = ?`, [
 		passwordHash,
 		existing.id,
-	)
+	])
 }
 
 export function hashPassword(password: string) {
@@ -176,28 +285,26 @@ function mapUser(row: Record<string, unknown> | undefined): UserRecord | null {
 	}
 }
 
-export function getUserByEmail(email: string) {
-	const row = openDatabase()
-		.prepare('select * from users where email = ?')
-		.get(email) as Record<string, unknown> | undefined
-	return mapUser(row)
+function asNumber(value: unknown) {
+	if (value === null || value === undefined) return null
+	const number = Number(value)
+	return Number.isFinite(number) ? number : null
 }
 
-export function getUserById(id: string) {
-	const row = openDatabase()
-		.prepare('select * from users where id = ?')
-		.get(id) as Record<string, unknown> | undefined
-	return mapUser(row)
+export async function getUserByEmail(email: string) {
+	return mapUser(await one<Record<string, unknown>>('select * from users where email = ?', [email]))
 }
 
-export function countUsers() {
-	const row = openDatabase()
-		.prepare('select count(*) as count from users')
-		.get() as { count: number }
-	return Number(row.count)
+export async function getUserById(id: string) {
+	return mapUser(await one<Record<string, unknown>>('select * from users where id = ?', [id]))
 }
 
-export function createUser(input: {
+export async function countUsers() {
+	const row = await one<{ count: number | string }>('select count(*) as count from users')
+	return Number(row?.count ?? 0)
+}
+
+export async function createUser(input: {
 	email: string
 	name: string
 	password: string
@@ -206,96 +313,91 @@ export function createUser(input: {
 	const id = randomUUID()
 	const role =
 		input.role ??
-		(input.email === process.env.ADMIN_EMAIL?.trim().toLowerCase() || countUsers() === 0
+		(input.email === process.env.ADMIN_EMAIL?.trim().toLowerCase() || (await countUsers()) === 0
 			? 'admin'
 			: 'user')
 	const status = role === 'admin' ? 'active' : 'pending'
-	openDatabase()
-		.prepare(
-			`insert into users (id, email, name, role, status, password_hash, google_sub, created_at)
-			 values (?, ?, ?, ?, ?, ?, null, ?)`,
-		)
-		.run(id, input.email, input.name, role, status, hashPassword(input.password), Date.now())
-	return getUserById(id)!
+	await run(
+		`insert into users (id, email, name, role, status, password_hash, google_sub, created_at)
+		 values (?, ?, ?, ?, ?, ?, null, ?)`,
+		[id, input.email, input.name, role, status, hashPassword(input.password), Date.now()],
+	)
+	return (await getUserById(id))!
 }
 
-export function listPendingUsers(): PendingUser[] {
-	return openDatabase()
-		.prepare(
-			`select id, email, name, created_at as createdAt
-			 from users where status = 'pending' order by created_at`,
-		)
-		.all() as PendingUser[]
+export async function listPendingUsers(): Promise<PendingUser[]> {
+	const rows = await many<{ id: string; email: string; name: string; createdAt: number | string }>(
+		`select id, email, name, created_at as "createdAt"
+		 from users where status = 'pending' order by created_at`,
+	)
+	return rows.map(row => ({
+		id: row.id,
+		email: row.email,
+		name: row.name,
+		createdAt: Number(row.createdAt),
+	}))
 }
 
-export function setUserStatus(id: string, status: 'active' | 'rejected') {
-	const db = openDatabase()
-	const result = db
-		.prepare(
-			`update users set status = ? where id = ? and role != 'admin' and status = 'pending'`,
-		)
-		.run(status, id)
-	if (result.changes > 0 && status === 'rejected') {
-		db.prepare('delete from sessions where user_id = ?').run(id)
+export async function setUserStatus(id: string, status: 'active' | 'rejected') {
+	const updated = await many<{ id: string }>(
+		`update users set status = ? where id = ? and role != 'admin' and status = 'pending'
+		 returning id`,
+		[status, id],
+	)
+	if (updated.length > 0 && status === 'rejected') {
+		await run('delete from sessions where user_id = ?', [id])
 	}
-	return result.changes > 0
+	return updated.length > 0
 }
 
-export function createSession(userId: string, token: string) {
+export async function createSession(userId: string, token: string) {
 	const expiresAt = Date.now() + 14 * 24 * 60 * 60 * 1000
-	openDatabase()
-		.prepare(
-			'insert into sessions (token_hash, user_id, expires_at) values (?, ?, ?)',
-		)
-		.run(hashToken(token), userId, expiresAt)
+	await run(
+		'insert into sessions (token_hash, user_id, expires_at) values (?, ?, ?)',
+		[hashToken(token), userId, expiresAt],
+	)
 	return expiresAt
 }
 
-export function deleteSession(token: string) {
-	openDatabase()
-		.prepare('delete from sessions where token_hash = ?')
-		.run(hashToken(token))
+export async function deleteSession(token: string) {
+	await run('delete from sessions where token_hash = ?', [hashToken(token)])
 }
 
-export function userForToken(token: string) {
-	const row = openDatabase()
-		.prepare(
+export async function userForToken(token: string) {
+	return mapUser(
+		await one<Record<string, unknown>>(
 			`select users.* from sessions
 			 join users on users.id = sessions.user_id
 			 where sessions.token_hash = ? and sessions.expires_at > ?
 			 and users.status = 'active'`,
-		)
-		.get(hashToken(token), Date.now()) as Record<string, unknown> | undefined
-	return mapUser(row)
+			[hashToken(token), Date.now()],
+		),
+	)
 }
 
-export function hiddenSerials() {
-	const rows = openDatabase()
-		.prepare('select sn from hidden_devices')
-		.all() as { sn: string }[]
+export async function hiddenSerials() {
+	const rows = await many<{ sn: string }>('select sn from hidden_devices')
 	return new Set(rows.map(row => row.sn))
 }
 
-export function isDeviceHidden(sn: string) {
-	const row = openDatabase()
-		.prepare('select sn from hidden_devices where sn = ?')
-		.get(sn)
+export async function isDeviceHidden(sn: string) {
+	const row = await one('select sn from hidden_devices where sn = ?', [sn])
 	return Boolean(row)
 }
 
-export function setDeviceHidden(sn: string, hidden: boolean, userId: string) {
-	const db = openDatabase()
+export async function setDeviceHidden(sn: string, hidden: boolean, userId: string) {
 	if (hidden) {
-		db.prepare(
+		await run(
 			`insert into hidden_devices (sn, hidden_by, hidden_at) values (?, ?, ?)
 			 on conflict(sn) do update set hidden_by = excluded.hidden_by, hidden_at = excluded.hidden_at`,
-		).run(sn, userId, Date.now())
+			[sn, userId, Date.now()],
+		)
 		return
 	}
-	db.prepare('delete from hidden_devices where sn = ?').run(sn)
+	await run('delete from hidden_devices where sn = ?', [sn])
 }
 
-export function recordAudit(entry: {
+export async function recordAudit(entry: {
 	userId?: string | null
 	email?: string | null
 	action: string
@@ -303,12 +405,10 @@ export function recordAudit(entry: {
 	detail?: string | null
 	ok: boolean
 }) {
-	openDatabase()
-		.prepare(
-			`insert into audit_log (at, user_id, email, action, sn, detail, ok)
-			 values (?, ?, ?, ?, ?, ?, ?)`,
-		)
-		.run(
+	await run(
+		`insert into audit_log (at, user_id, email, action, sn, detail, ok)
+		 values (?, ?, ?, ?, ?, ?, ?)`,
+		[
 			Date.now(),
 			entry.userId ?? null,
 			entry.email ?? 'невідомо',
@@ -316,26 +416,19 @@ export function recordAudit(entry: {
 			entry.sn ?? null,
 			entry.detail ?? null,
 			entry.ok ? 1 : 0,
-		)
+		],
+	)
 }
 
-export interface PowerSampleRow {
-	at: number
-	kind: string
-	soc: number | null
-	watts_in: number | null
-	watts_out: number | null
-	charging: number | null
+export async function latestSampleAt(sn: string) {
+	const row = await one<{ at: number | string }>(
+		'select at from power_samples where sn = ? order by at desc limit 1',
+		[sn],
+	)
+	return row ? Number(row.at) : null
 }
 
-export function latestSampleAt(sn: string) {
-	const row = openDatabase()
-		.prepare('select at from power_samples where sn = ? order by at desc limit 1')
-		.get(sn) as { at: number } | undefined
-	return row?.at ?? null
-}
-
-export function insertPowerSample(sample: {
+export async function insertPowerSample(sample: {
 	sn: string
 	at: number
 	kind: string
@@ -344,12 +437,10 @@ export function insertPowerSample(sample: {
 	wattsOut: number | null
 	charging: boolean | null
 }) {
-	openDatabase()
-		.prepare(
-			`insert into power_samples (sn, at, kind, soc, watts_in, watts_out, charging)
-			 values (?, ?, ?, ?, ?, ?, ?)`,
-		)
-		.run(
+	await run(
+		`insert into power_samples (sn, at, kind, soc, watts_in, watts_out, charging)
+		 values (?, ?, ?, ?, ?, ?, ?)`,
+		[
 			sample.sn,
 			sample.at,
 			sample.kind,
@@ -357,27 +448,40 @@ export function insertPowerSample(sample: {
 			sample.wattsIn,
 			sample.wattsOut,
 			sample.charging === null ? null : sample.charging ? 1 : 0,
-		)
+		],
+	)
 }
 
-export function listPowerSamples(sn: string) {
-	return openDatabase()
-		.prepare(
-			`select at, kind, soc, watts_in, watts_out, charging
-			 from power_samples where sn = ? order by at asc`,
-		)
-		.all(sn) as PowerSampleRow[]
+export async function listPowerSamples(sn: string) {
+	const rows = await many<PowerSampleRow>(
+		`select at, kind, soc, watts_in, watts_out, charging
+		 from power_samples where sn = ? order by at asc`,
+		[sn],
+	)
+	return rows.map(row => ({
+		at: Number(row.at),
+		kind: row.kind,
+		soc: asNumber(row.soc),
+		watts_in: asNumber(row.watts_in),
+		watts_out: asNumber(row.watts_out),
+		charging: asNumber(row.charging),
+	}))
 }
 
-export function prunePowerSamples(before: number) {
-	openDatabase().prepare('delete from power_samples where at < ?').run(before)
+export async function prunePowerSamples(before: number) {
+	await run('delete from power_samples where at < ?', [before])
 }
 
-export function listAudit(limit = 100): AuditEntry[] {
-	return openDatabase()
-		.prepare(
-			`select id, at, email, action, sn, detail, ok
-			 from audit_log order by id desc limit ?`,
-		)
-		.all(limit) as AuditEntry[]
+export async function listAudit(limit = 100): Promise<AuditEntry[]> {
+	const rows = await many<AuditEntry>(
+		`select id, at, email, action, sn, detail, ok
+		 from audit_log order by id desc limit ?`,
+		[limit],
+	)
+	return rows.map(row => ({
+		...row,
+		id: Number(row.id),
+		at: Number(row.at),
+		ok: Number(row.ok),
+	}))
 }

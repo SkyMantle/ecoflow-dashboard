@@ -9,7 +9,7 @@ export const dynamic = 'force-dynamic'
 export async function GET() {
 	try {
 		await requireUser()
-		const hidden = hiddenSerials()
+		const hidden = await hiddenSerials()
 		const devices = (await getDeviceList()).filter(device => !hidden.has(device.sn))
 		return NextResponse.json({ devices })
 	} catch (error) {

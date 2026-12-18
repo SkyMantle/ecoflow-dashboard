@@ -15,11 +15,11 @@ export async function POST(
 	try {
 		const { sn } = await params
 		const user = await requireUser()
-		assertDeviceVisible(user, sn)
+		await assertDeviceVisible(user, sn)
 		const body = await readBody(req)
 		const command = buildDeviceCommand(sn, body.action, body.value)
 		const result = await setDeviceQuota(command)
-		recordAudit({
+		await recordAudit({
 			userId: user.id,
 			email: user.email,
 			action: 'control',
@@ -32,7 +32,7 @@ export async function POST(
 		const user = await requireUser().catch(() => null)
 		if (user) {
 			const { sn } = await params
-			recordAudit({
+			await recordAudit({
 				userId: user.id,
 				email: user.email,
 				action: 'control',

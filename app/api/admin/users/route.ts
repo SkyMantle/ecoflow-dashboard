@@ -10,7 +10,7 @@ export async function GET() {
 	try {
 		const user = await requireUser()
 		if (user.role !== 'admin') throw new HttpError('Недостатньо прав', 403)
-		return NextResponse.json({ users: listPendingUsers() })
+		return NextResponse.json({ users: await listPendingUsers() })
 	} catch (error) {
 		return toErrorResponse(error)
 	}
@@ -21,9 +21,9 @@ export async function POST(request: Request) {
 		const admin = await requireUser()
 		if (admin.role !== 'admin') throw new HttpError('Недостатньо прав', 403)
 		const body = await readDecision(request)
-		const updated = setUserStatus(body.id, body.status)
+		const updated = await setUserStatus(body.id, body.status)
 		if (!updated) throw new HttpError('Запит уже оброблено', 404)
-		recordAudit({
+		await recordAudit({
 			userId: admin.id,
 			email: admin.email,
 			action: body.status === 'active' ? 'approve_user' : 'reject_user',

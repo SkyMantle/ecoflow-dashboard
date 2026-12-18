@@ -6,12 +6,16 @@ import { toErrorResponse } from '@/lib/api-error'
 
 export const dynamic = 'force-dynamic'
 
+export async function GET(request: Request) {
+	return NextResponse.redirect(new URL('/login', request.url))
+}
+
 export async function POST(request: Request) {
 	try {
 		const body = await readCredentials(request)
-		const user = getUserByEmail(body.email)
+		const user = await getUserByEmail(body.email)
 		if (!user?.passwordHash || !verifyPassword(body.password, user.passwordHash)) {
-			recordAudit({
+			await recordAudit({
 				email: body.email,
 				action: 'login_failed',
 				ok: false,
@@ -19,7 +23,7 @@ export async function POST(request: Request) {
 			throw new HttpError('Невірна пошта або пароль', 401)
 		}
 		if (user.status !== 'active') {
-			recordAudit({
+			await recordAudit({
 				userId: user.id,
 				email: user.email,
 				action: 'login_failed',
@@ -34,7 +38,7 @@ export async function POST(request: Request) {
 			)
 		}
 		await startSession(user)
-		recordAudit({
+		await recordAudit({
 			userId: user.id,
 			email: user.email,
 			action: 'login',

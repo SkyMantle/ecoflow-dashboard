@@ -12,6 +12,6 @@ export default async function DevicePage({
 	const { sn } = await params
 	if (!parseSerial(sn)) notFound()
 	const viewer = await requirePageUser()
-	if (viewer.role !== 'admin' && isDeviceHidden(sn)) notFound()
+	if (viewer.role !== 'admin' && (await isDeviceHidden(sn))) notFound()
 	return <DevicePanel sn={sn} viewer={viewer} />
 }

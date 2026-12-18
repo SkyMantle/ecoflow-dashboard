@@ -10,7 +10,7 @@ export async function GET() {
 	try {
 		const user = await requireUser()
 		if (user.role !== 'admin') throw new HttpError('Недостатньо прав', 403)
-		return NextResponse.json({ entries: listAudit(150) })
+		return NextResponse.json({ entries: await listAudit(150) })
 	} catch (error) {
 		return toErrorResponse(error)
 	}

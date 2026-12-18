@@ -22,13 +22,13 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
 	const jar = await cookies()
 	const token = jar.get(SESSION_COOKIE)?.value
 	if (!token) return null
-	const user = userForToken(token)
+	const user = await userForToken(token)
 	return user ? toSessionUser(user) : null
 }
 
 export async function startSession(user: UserRecord) {
 	const token = randomBytes(32).toString('hex')
-	createSession(user.id, token)
+	await createSession(user.id, token)
 	const jar = await cookies()
 	jar.set(SESSION_COOKIE, token, {
 		httpOnly: true,
@@ -42,7 +42,7 @@ export async function startSession(user: UserRecord) {
 export async function clearSession() {
 	const jar = await cookies()
 	const token = jar.get(SESSION_COOKIE)?.value
-	if (token) deleteSession(token)
+	if (token) await deleteSession(token)
 	jar.delete(SESSION_COOKIE)
 }
 
@@ -64,8 +64,8 @@ export async function requirePageAdmin() {
 	return user
 }
 
-export function assertDeviceVisible(user: SessionUser, sn: string) {
-	if (user.role !== 'admin' && isDeviceHidden(sn)) {
+export async function assertDeviceVisible(user: SessionUser, sn: string) {
+	if (user.role !== 'admin' && (await isDeviceHidden(sn))) {
 		throw new HttpError('Пристрій приховано', 404)
 	}
 }

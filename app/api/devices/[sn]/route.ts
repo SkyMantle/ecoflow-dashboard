@@ -18,9 +18,9 @@ export async function GET(
 			throw new HttpError('Некоректний серійний номер', 400)
 		}
 		const user = await requireUser()
-		assertDeviceVisible(user, sn)
+		await assertDeviceVisible(user, sn)
 		const quota = await getDeviceQuota(sn)
-		recordSample(sn, quota)
+		await recordSample(sn, quota)
 		return NextResponse.json({ sn, quota })
 	} catch (error) {
 		return toErrorResponse(error)

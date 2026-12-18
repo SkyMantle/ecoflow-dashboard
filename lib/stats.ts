@@ -31,14 +31,14 @@ export interface DeviceStats {
 	capacitySamples: number
 }
 
-export function recordSample(sn: string, quota: Quota) {
+export async function recordSample(sn: string, quota: Quota) {
 	const now = Date.now()
-	const last = latestSampleAt(sn)
+	const last = await latestSampleAt(sn)
 	if (last !== null && now - last < SAMPLE_GAP_MS) return
 
 	const snapshot = readSnapshot(quota)
-	prunePowerSamples(now - RETAIN_MS)
-	insertPowerSample({
+	await prunePowerSamples(now - RETAIN_MS)
+	await insertPowerSample({
 		sn,
 		at: now,
 		kind: deviceKind(quota),
@@ -49,8 +49,8 @@ export function recordSample(sn: string, quota: Quota) {
 	})
 }
 
-export function readDeviceStats(sn: string): DeviceStats {
-	return summarize(listPowerSamples(sn))
+export async function readDeviceStats(sn: string): Promise<DeviceStats> {
+	return summarize(await listPowerSamples(sn))
 }
 
 function summarize(rows: PowerSampleRow[]): DeviceStats {

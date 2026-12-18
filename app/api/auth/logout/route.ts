@@ -8,7 +8,7 @@ export async function POST() {
 	const user = await getCurrentUser()
 	await clearSession()
 	if (user) {
-		recordAudit({
+		await recordAudit({
 			userId: user.id,
 			email: user.email,
 			action: 'logout',

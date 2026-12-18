@@ -12,7 +12,7 @@ export async function GET() {
 	try {
 		const user = await requireUser()
 		if (user.role !== 'admin') throw new HttpError('Недостатньо прав', 403)
-		const hidden = hiddenSerials()
+		const hidden = await hiddenSerials()
 		const devices = await getDeviceList()
 		return NextResponse.json({
 			devices: devices.map(device => ({
@@ -30,8 +30,8 @@ export async function POST(request: Request) {
 		const user = await requireUser()
 		if (user.role !== 'admin') throw new HttpError('Недостатньо прав', 403)
 		const body = await readVisibility(request)
-		setDeviceHidden(body.sn, body.hidden, user.id)
-		recordAudit({
+		await setDeviceHidden(body.sn, body.hidden, user.id)
+		await recordAudit({
 			userId: user.id,
 			email: user.email,
 			action: body.hidden ? 'hide_device' : 'show_device',

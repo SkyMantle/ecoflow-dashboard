@@ -9,10 +9,10 @@ export const dynamic = 'force-dynamic'
 export async function POST(request: Request) {
 	try {
 		const body = await readRegistration(request)
-		if (getUserByEmail(body.email)) {
+		if (await getUserByEmail(body.email)) {
 			throw new HttpError('Ця пошта вже зареєстрована', 409)
 		}
-		const user = createUser({
+		const user = await createUser({
 			email: body.email,
 			name: body.name,
 			password: body.password,
@@ -25,7 +25,7 @@ export async function POST(request: Request) {
 				mailed = false
 			}
 		}
-		recordAudit({
+		await recordAudit({
 			userId: user.id,
 			email: user.email,
 			action: 'register',
