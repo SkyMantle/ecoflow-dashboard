@@ -1,17 +1,26 @@
 import { NextResponse } from 'next/server'
 import { toErrorResponse } from '@/lib/api-error'
 import { requireUser } from '@/lib/auth'
-import { hiddenSerials } from '@/lib/db'
+import { canCreateRooms, hiddenSerials } from '@/lib/db'
 import { getDeviceList } from '@/lib/ecoflow'
+import { placeDevices } from '@/lib/rooms'
 
 export const dynamic = 'force-dynamic'
 
 export async function GET() {
 	try {
-		await requireUser()
+		const user = await requireUser()
 		const hidden = await hiddenSerials()
-		const devices = (await getDeviceList()).filter(device => !hidden.has(device.sn))
-		return NextResponse.json({ devices })
+		const listed = await getDeviceList()
+		const placed = await placeDevices(
+			listed.devices.filter(device => !hidden.has(device.sn)),
+		)
+		return NextResponse.json({
+			devices: placed.devices,
+			rooms: placed.rooms,
+			warnings: listed.warnings,
+			canCreateRooms: user.role === 'admin' || (await canCreateRooms(user.id)),
+		})
 	} catch (error) {
 		return toErrorResponse(error)
 	}

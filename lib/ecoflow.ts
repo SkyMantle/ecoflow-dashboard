@@ -1,18 +1,81 @@
 import crypto from 'crypto'
+import {
+	accountIdForSerial,
+	listSavedEcoflowAccounts,
+	replaceAccountDevices,
+} from '@/lib/db'
 import { HttpError } from '@/lib/http-error'
+import { decryptSecret } from '@/lib/secret'
 
 const BASE_URL = process.env.ECOFLOW_BASE_URL ?? 'https://api-e.ecoflow.com'
 
-function getKeys() {
-	const accessKey = process.env.ECOFLOW_ACCESS_KEY
-	const secretKey = process.env.ECOFLOW_SECRET_KEY
+export interface EcoflowAccount {
+	id: string
+	label: string
+	accessKey: string
+	secretKey: string
+	source: 'env' | 'saved'
+}
+
+export interface DeviceListResult {
+	devices: EcoflowDevice[]
+	warnings: string[]
+}
+
+function envAccount(): EcoflowAccount | null {
+	const accessKey = process.env.ECOFLOW_ACCESS_KEY?.trim()
+	const secretKey = process.env.ECOFLOW_SECRET_KEY?.trim()
+	if (!accessKey && !secretKey) return null
 	if (!accessKey || !secretKey) {
 		throw new HttpError(
 			'Не задано ECOFLOW_ACCESS_KEY або ECOFLOW_SECRET_KEY у .env.local',
 			500,
 		)
 	}
-	return { accessKey, secretKey }
+	return {
+		id: 'env',
+		label: process.env.ECOFLOW_ACCOUNT_NAME?.trim() || 'Основний',
+		accessKey,
+		secretKey,
+		source: 'env',
+	}
+}
+
+export async function listEcoflowAccounts(): Promise<{
+	accounts: EcoflowAccount[]
+	warnings: string[]
+}> {
+	const accounts: EcoflowAccount[] = []
+	const warnings: string[] = []
+	const primary = envAccount()
+	if (primary) accounts.push(primary)
+
+	for (const saved of await listSavedEcoflowAccounts()) {
+		try {
+			accounts.push({
+				id: saved.id,
+				label: saved.label,
+				accessKey: saved.accessKey,
+				secretKey: decryptSecret(saved.secretEnc),
+				source: 'saved',
+			})
+		} catch {
+			warnings.push(`${saved.label}: збережений ключ не вдалося прочитати`)
+		}
+	}
+
+	if (accounts.length === 0) {
+		throw new HttpError(
+			'Не задано ECOFLOW_ACCESS_KEY або ECOFLOW_SECRET_KEY у .env.local',
+			500,
+		)
+	}
+	return { accounts, warnings }
+}
+
+export function maskAccessKey(accessKey: string) {
+	if (accessKey.length < 8) return '••••'
+	return `${accessKey.slice(0, 4)}…${accessKey.slice(-4)}`
 }
 
 function flatten(
@@ -43,8 +106,11 @@ function flatten(
 	return out
 }
 
-function buildHeaders(params: Record<string, unknown> = {}) {
-	const { accessKey, secretKey } = getKeys()
+function buildHeaders(
+	account: EcoflowAccount,
+	params: Record<string, unknown> = {},
+) {
+	const { accessKey, secretKey } = account
 	const nonce = String(Math.floor(Math.random() * 900000) + 100000)
 	const timestamp = String(Date.now())
 
@@ -74,6 +140,7 @@ export interface EcoflowDevice {
 	online: number
 	productName?: string
 	deviceName?: string
+	accountLabel?: string
 }
 
 export interface EcoflowResponse<T> {
@@ -109,8 +176,59 @@ export type DeviceCommand =
 	| StreamQuotaCommand
 	| CodeQuotaCommand
 
-export async function getDeviceList(): Promise<EcoflowDevice[]> {
-	const headers = buildHeaders({})
+export async function getDeviceList(): Promise<DeviceListResult> {
+	const { accounts, warnings } = await listEcoflowAccounts()
+	const devices: EcoflowDevice[] = []
+	const seen = new Set<string>()
+
+	const fetched = await Promise.all(
+		accounts.map(async account => {
+			try {
+				return { account, listed: await listDevices(account), error: null }
+			} catch (error) {
+				return {
+					account,
+					listed: [] as EcoflowDevice[],
+					error: error instanceof Error ? error.message : 'помилка списку',
+				}
+			}
+		}),
+	)
+	for (const item of fetched) {
+		if (item.error) {
+			warnings.push(`${item.account.label}: ${item.error}`)
+			continue
+		}
+		await replaceAccountDevices(
+			item.account.id,
+			item.listed.map(device => device.sn),
+		)
+		for (const device of item.listed) {
+			if (seen.has(device.sn)) continue
+			seen.add(device.sn)
+			devices.push({ ...device, accountLabel: item.account.label })
+		}
+	}
+
+	if (devices.length === 0 && warnings.length > 0) {
+		throw new HttpError(warnings[0], 502)
+	}
+	return { devices, warnings }
+}
+
+export async function probeEcoflowAccount(accessKey: string, secretKey: string) {
+	const devices = await listDevices({
+		id: 'probe',
+		label: 'probe',
+		accessKey,
+		secretKey,
+		source: 'saved',
+	})
+	return devices.length
+}
+
+async function listDevices(account: EcoflowAccount) {
+	const headers = buildHeaders(account)
 	const res = await fetch(`${BASE_URL}/iot-open/sign/device/list`, {
 		headers,
 		cache: 'no-store',
@@ -119,12 +237,27 @@ export async function getDeviceList(): Promise<EcoflowDevice[]> {
 	return json.data ?? []
 }
 
+async function accountForSerial(sn: string) {
+	let accountId = await accountIdForSerial(sn)
+	if (!accountId) {
+		await getDeviceList()
+		accountId = await accountIdForSerial(sn)
+	}
+	const { accounts } = await listEcoflowAccounts()
+	const account = accounts.find(item => item.id === accountId)
+	if (!account) {
+		throw new HttpError('Пристрій не знайдено в підключених акаунтах EcoFlow', 404)
+	}
+	return account
+}
+
 export async function getDeviceQuota(
 	sn: string,
 ): Promise<Record<string, unknown>> {
 	// GET підписується лише accessKey, nonce і timestamp.
 	// Серійний номер лишається в query: якщо додати його в підпис, EU API відповідає 8521.
-	const headers = buildHeaders({})
+	const account = await accountForSerial(sn)
+	const headers = buildHeaders(account)
 	const url = new URL(`${BASE_URL}/iot-open/sign/device/quota/all`)
 	url.searchParams.set('sn', sn)
 	const res = await fetch(url.toString(), { headers, cache: 'no-store' })
@@ -133,8 +266,9 @@ export async function getDeviceQuota(
 }
 
 export async function setDeviceQuota(command: DeviceCommand): Promise<unknown> {
+	const account = await accountForSerial(command.sn)
 	const fullBody = commandBody(command)
-	const headers = buildHeaders(fullBody)
+	const headers = buildHeaders(account, fullBody)
 	const res = await fetch(`${BASE_URL}/iot-open/sign/device/quota`, {
 		method: 'PUT',
 		headers,

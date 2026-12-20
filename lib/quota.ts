@@ -129,9 +129,7 @@ export function readSnapshot(quota: Quota): PowerSnapshot {
 		soc: pickNumber(quota, FIELDS.soc),
 		wattsIn: pickNumber(quota, FIELDS.wattsIn),
 		wattsOut:
-			family === 'plug'
-				? scaled(quota, '2_1.watts', 10)
-				: pickNumber(quota, FIELDS.wattsOut),
+			family === 'plug' ? plugWatts(quota) : pickNumber(quota, FIELDS.wattsOut),
 		acInputWatts: pickNumber(quota, FIELDS.acInputWatts),
 		acOutputWatts: pickNumber(quota, FIELDS.acOutputWatts),
 		pvWatts: pickNumber(quota, FIELDS.pvWatts),
@@ -189,6 +187,18 @@ function chargeState(quota: Quota, family: DeviceFamily): boolean | null {
 	if (wattsIn !== null && wattsIn >= 20) return true
 	if (wattsIn === 0) return false
 	return null
+}
+
+function plugWatts(quota: Quota): number | null {
+	const reported = scaled(quota, '2_1.watts', 10)
+	if (reported !== null && reported > 0) return reported
+	const on = pickBoolean(quota, ['2_1.switchSta'])
+	const volts = pickNumber(quota, ['2_1.volt'])
+	const milliAmps = pickNumber(quota, ['2_1.current'])
+	if (on && volts !== null && milliAmps !== null && milliAmps > 0) {
+		return Math.round((volts * milliAmps) / 100) / 10
+	}
+	return reported
 }
 
 function brightnessPercent(raw: number | null): number | null {

@@ -115,6 +115,51 @@ async function initNeon() {
 			detail text,
 			ok integer not null
 		)`,
+		`create table if not exists ecoflow_accounts (
+			id text primary key,
+			label text not null,
+			access_key text not null unique,
+			secret_enc text not null,
+			created_at bigint not null
+		)`,
+		`create table if not exists device_accounts (
+			sn text primary key,
+			account_id text not null
+		)`,
+		`create table if not exists rooms (
+			id text primary key,
+			name text not null,
+			created_at bigint not null
+		)`,
+		`create table if not exists room_devices (
+			sn text primary key,
+			room_id text not null
+		)`,
+		`create table if not exists app_meta (
+			key text primary key,
+			value text not null
+		)`,
+		`create table if not exists device_names (
+			sn text primary key,
+			name text not null
+		)`,
+		`create table if not exists room_requests (
+			id text primary key,
+			name text not null,
+			user_id text not null,
+			email text not null,
+			status text not null,
+			created_at bigint not null
+		)`,
+		`create table if not exists device_presence (
+			sn text primary key,
+			offline_since bigint,
+			previous_room_id text
+		)`,
+		`create table if not exists user_prefs (
+			user_id text primary key,
+			guide_hidden integer not null default 0
+		)`,
 	]
 	for (const statement of statements) await sql.query(statement)
 	await seedAdmin(async (text, params) => (await sql.query(postgres(text), params)) as Record<string, unknown>[])
@@ -134,6 +179,22 @@ async function many<T>(text: string, params: unknown[] = []): Promise<T[]> {
 async function one<T>(text: string, params: unknown[] = []): Promise<T | undefined> {
 	const result = await many<T>(text, params)
 	return result[0]
+}
+
+async function runBatch(statements: { text: string; params: unknown[] }[]) {
+	if (statements.length === 0) return
+	if (usesNeon()) {
+		await ensureNeon()
+		const sql = neon(process.env.DATABASE_URL!)
+		await sql.transaction(
+			statements.map(statement => sql.query(postgres(statement.text), statement.params)),
+		)
+		return
+	}
+	openSqlite()
+	await globalForDb.sqliteReady
+	const db = openSqlite()
+	for (const statement of statements) db.prepare(statement.text).run(...statement.params)
 }
 
 async function run(text: string, params: unknown[] = []) {
@@ -197,6 +258,51 @@ function openSqlite(): SqliteDatabase {
 			detail text,
 			ok integer not null
 		);
+		create table if not exists ecoflow_accounts (
+			id text primary key,
+			label text not null,
+			access_key text not null unique,
+			secret_enc text not null,
+			created_at integer not null
+		);
+		create table if not exists device_accounts (
+			sn text primary key,
+			account_id text not null
+		);
+		create table if not exists rooms (
+			id text primary key,
+			name text not null,
+			created_at integer not null
+		);
+		create table if not exists room_devices (
+			sn text primary key,
+			room_id text not null
+		);
+		create table if not exists app_meta (
+			key text primary key,
+			value text not null
+		);
+		create table if not exists device_names (
+			sn text primary key,
+			name text not null
+		);
+		create table if not exists room_requests (
+			id text primary key,
+			name text not null,
+			user_id text not null,
+			email text not null,
+			status text not null,
+			created_at integer not null
+		);
+		create table if not exists device_presence (
+			sn text primary key,
+			offline_since integer,
+			previous_room_id text
+		);
+		create table if not exists user_prefs (
+			user_id text primary key,
+			guide_hidden integer not null default 0
+		);
 	`)
 	ensureSqliteColumns(db)
 	globalForDb.ecoflowDb = db
@@ -226,6 +332,51 @@ function ensureSqliteColumns(db: SqliteDatabase) {
 			charging integer
 		);
 		create index if not exists power_samples_sn_at on power_samples (sn, at);
+		create table if not exists ecoflow_accounts (
+			id text primary key,
+			label text not null,
+			access_key text not null unique,
+			secret_enc text not null,
+			created_at integer not null
+		);
+		create table if not exists device_accounts (
+			sn text primary key,
+			account_id text not null
+		);
+		create table if not exists rooms (
+			id text primary key,
+			name text not null,
+			created_at integer not null
+		);
+		create table if not exists room_devices (
+			sn text primary key,
+			room_id text not null
+		);
+		create table if not exists app_meta (
+			key text primary key,
+			value text not null
+		);
+		create table if not exists device_names (
+			sn text primary key,
+			name text not null
+		);
+		create table if not exists room_requests (
+			id text primary key,
+			name text not null,
+			user_id text not null,
+			email text not null,
+			status text not null,
+			created_at integer not null
+		);
+		create table if not exists device_presence (
+			sn text primary key,
+			offline_since integer,
+			previous_room_id text
+		);
+		create table if not exists user_prefs (
+			user_id text primary key,
+			guide_hidden integer not null default 0
+		);
 	`)
 }
 
@@ -375,6 +526,88 @@ export async function userForToken(token: string) {
 	)
 }
 
+export interface SavedEcoflowAccount {
+	id: string
+	label: string
+	accessKey: string
+	secretEnc: string
+}
+
+export async function listSavedEcoflowAccounts(): Promise<SavedEcoflowAccount[]> {
+	const rows = await many<{
+		id: string
+		label: string
+		accessKey: string
+		secretEnc: string
+	}>(
+		`select id, label, access_key as "accessKey", secret_enc as "secretEnc"
+		 from ecoflow_accounts order by created_at`,
+	)
+	return rows.map(row => ({
+		id: row.id,
+		label: row.label,
+		accessKey: row.accessKey,
+		secretEnc: row.secretEnc,
+	}))
+}
+
+export async function savedEcoflowAccessKeys() {
+	const rows = await many<{ accessKey: string }>(
+		'select access_key as "accessKey" from ecoflow_accounts',
+	)
+	return new Set(rows.map(row => row.accessKey))
+}
+
+export async function insertEcoflowAccount(account: SavedEcoflowAccount) {
+	await run(
+		`insert into ecoflow_accounts (id, label, access_key, secret_enc, created_at)
+		 values (?, ?, ?, ?, ?)`,
+		[account.id, account.label, account.accessKey, account.secretEnc, Date.now()],
+	)
+}
+
+export async function deleteEcoflowAccount(id: string) {
+	const existing = await one<{ id: string }>(
+		'select id from ecoflow_accounts where id = ?',
+		[id],
+	)
+	if (!existing) return false
+	await run('delete from device_accounts where account_id = ?', [id])
+	await run('delete from ecoflow_accounts where id = ?', [id])
+	return true
+}
+
+export async function replaceAccountDevices(accountId: string, serials: string[]) {
+	const statements: { text: string; params: unknown[] }[] = []
+	if (serials.length === 0) {
+		statements.push({
+			text: 'delete from device_accounts where account_id = ?',
+			params: [accountId],
+		})
+	} else {
+		statements.push({
+			text: `delete from device_accounts where account_id = ? and sn not in (${serials.map(() => '?').join(', ')})`,
+			params: [accountId, ...serials],
+		})
+	}
+	for (const sn of serials) {
+		statements.push({
+			text: `insert into device_accounts (sn, account_id) values (?, ?)
+			 on conflict(sn) do update set account_id = excluded.account_id`,
+			params: [sn, accountId],
+		})
+	}
+	await runBatch(statements)
+}
+
+export async function accountIdForSerial(sn: string) {
+	const row = await one<{ accountId: string }>(
+		'select account_id as "accountId" from device_accounts where sn = ?',
+		[sn],
+	)
+	return row?.accountId ?? null
+}
+
 export async function hiddenSerials() {
 	const rows = await many<{ sn: string }>('select sn from hidden_devices')
 	return new Set(rows.map(row => row.sn))
@@ -418,6 +651,7 @@ export async function recordAudit(entry: {
 			entry.ok ? 1 : 0,
 		],
 	)
+	await pruneAuditIfDue()
 }
 
 export async function latestSampleAt(sn: string) {
@@ -472,16 +706,347 @@ export async function prunePowerSamples(before: number) {
 	await run('delete from power_samples where at < ?', [before])
 }
 
-export async function listAudit(limit = 100): Promise<AuditEntry[]> {
-	const rows = await many<AuditEntry>(
-		`select id, at, email, action, sn, detail, ok
-		 from audit_log order by id desc limit ?`,
-		[limit],
+export interface RoomRecord {
+	id: string
+	name: string
+}
+
+export async function listRooms(): Promise<RoomRecord[]> {
+	return many<RoomRecord>('select id, name from rooms order by created_at, name')
+}
+
+export async function roomNameTaken(name: string, exceptId?: string) {
+	const rows = await many<{ id: string; name: string }>('select id, name from rooms')
+	const needle = name.toLocaleLowerCase('uk')
+	return rows.some(
+		row => row.id !== exceptId && row.name.toLocaleLowerCase('uk') === needle,
+	)
+}
+
+export async function createRoom(name: string) {
+	const id = randomUUID()
+	await run('insert into rooms (id, name, created_at) values (?, ?, ?)', [
+		id,
+		name,
+		Date.now(),
+	])
+	return { id, name }
+}
+
+export async function renameRoom(id: string, name: string) {
+	const existing = await one<{ id: string }>('select id from rooms where id = ?', [id])
+	if (!existing) return false
+	await run('update rooms set name = ? where id = ?', [name, id])
+	return true
+}
+
+export async function deleteRoom(id: string) {
+	const existing = await one<{ id: string }>('select id from rooms where id = ?', [id])
+	if (!existing) return false
+	await run('delete from room_devices where room_id = ?', [id])
+	await run('delete from rooms where id = ?', [id])
+	return true
+}
+
+export async function roomAssignments() {
+	const rows = await many<{ sn: string; roomId: string }>(
+		'select sn, room_id as "roomId" from room_devices',
+	)
+	return new Map(rows.map(row => [row.sn, row.roomId]))
+}
+
+export async function assignDeviceRoom(sn: string, roomId: string | null) {
+	if (!roomId) {
+		await run('delete from room_devices where sn = ?', [sn])
+		return
+	}
+	const room = await one<{ id: string }>('select id from rooms where id = ?', [roomId])
+	if (!room) throw new Error('missing-room')
+	await run(
+		`insert into room_devices (sn, room_id) values (?, ?)
+		 on conflict(sn) do update set room_id = excluded.room_id`,
+		[sn, roomId],
+	)
+}
+
+const AUDIT_WEEK_MS = 7 * 24 * 60 * 60 * 1000
+
+export async function pruneAuditIfDue() {
+	const row = await one<{ value: string }>(
+		'select value from app_meta where key = ?',
+		['audit_pruned_at'],
+	)
+	const last = row ? Number(row.value) : 0
+	const now = Date.now()
+	if (last && now - last < AUDIT_WEEK_MS) return
+	await run('delete from audit_log where at < ?', [now - AUDIT_WEEK_MS])
+	await run(
+		`insert into app_meta (key, value) values (?, ?)
+		 on conflict(key) do update set value = excluded.value`,
+		['audit_pruned_at', String(now)],
+	)
+}
+
+async function ensureUserPrefs() {
+	await run(
+		`create table if not exists user_prefs (
+			user_id text primary key,
+			guide_hidden integer not null default 0
+		)`,
+	)
+	if (usesNeon()) {
+		await run(
+			'alter table user_prefs add column if not exists can_create_rooms integer not null default 0',
+		)
+		return
+	}
+	openSqlite()
+	await globalForDb.sqliteReady
+	const columns = openSqlite().prepare('pragma table_info(user_prefs)').all() as {
+		name: string
+	}[]
+	if (!columns.some(column => column.name === 'can_create_rooms')) {
+		await run(
+			'alter table user_prefs add column can_create_rooms integer not null default 0',
+		)
+	}
+}
+
+export async function canCreateRooms(userId: string) {
+	await ensureUserPrefs()
+	const row = await one<{ allowed: number | string }>(
+		'select can_create_rooms as allowed from user_prefs where user_id = ?',
+		[userId],
+	)
+	return Number(row?.allowed ?? 0) === 1
+}
+
+export async function setCanCreateRooms(userId: string, allowed: boolean) {
+	await ensureUserPrefs()
+	await run(
+		`insert into user_prefs (user_id, guide_hidden, can_create_rooms) values (?, 0, ?)
+		 on conflict(user_id) do update set can_create_rooms = excluded.can_create_rooms`,
+		[userId, allowed ? 1 : 0],
+	)
+}
+
+export async function listRoomRights() {
+	await ensureUserPrefs()
+	const rows = await many<{
+		id: string
+		name: string
+		email: string
+		allowed: number | string
+	}>(
+		`select users.id, users.name, users.email,
+		        coalesce(user_prefs.can_create_rooms, 0) as allowed
+		 from users
+		 left join user_prefs on user_prefs.user_id = users.id
+		 where users.role != 'admin' and users.status = 'active'
+		 order by users.name`,
 	)
 	return rows.map(row => ({
-		...row,
-		id: Number(row.id),
-		at: Number(row.at),
-		ok: Number(row.ok),
+		id: row.id,
+		name: row.name,
+		email: row.email,
+		allowed: Number(row.allowed) === 1,
 	}))
+}
+
+export async function guideHidden(userId: string) {
+	await ensureUserPrefs()
+	const row = await one<{ guideHidden: number | string }>(
+		'select guide_hidden as "guideHidden" from user_prefs where user_id = ?',
+		[userId],
+	)
+	return Number(row?.guideHidden ?? 0) === 1
+}
+
+export async function setGuideHidden(userId: string, hidden: boolean) {
+	await guideHidden(userId)
+	await run(
+		`insert into user_prefs (user_id, guide_hidden) values (?, ?)
+		 on conflict(user_id) do update set guide_hidden = excluded.guide_hidden`,
+		[userId, hidden ? 1 : 0],
+	)
+}
+
+export async function readMeta(key: string) {
+	const row = await one<{ value: string }>(
+		'select value from app_meta where key = ?',
+		[key],
+	)
+	return row?.value ?? null
+}
+
+export async function writeMeta(key: string, value: string) {
+	await run(
+		`insert into app_meta (key, value) values (?, ?)
+		 on conflict(key) do update set value = excluded.value`,
+		[key, value],
+	)
+}
+
+export async function deviceNameOverrides() {
+	const rows = await many<{ sn: string; name: string }>(
+		'select sn, name from device_names',
+	)
+	return new Map(rows.map(row => [row.sn, row.name]))
+}
+
+export async function setDeviceName(sn: string, name: string | null) {
+	if (!name) {
+		await run('delete from device_names where sn = ?', [sn])
+		return
+	}
+	await run(
+		`insert into device_names (sn, name) values (?, ?)
+		 on conflict(sn) do update set name = excluded.name`,
+		[sn, name],
+	)
+}
+
+export interface RoomRequest {
+	id: string
+	name: string
+	email: string
+	createdAt: number
+}
+
+export async function createRoomRequest(input: {
+	name: string
+	userId: string
+	email: string
+}) {
+	const id = randomUUID()
+	await run(
+		`insert into room_requests (id, name, user_id, email, status, created_at)
+		 values (?, ?, ?, ?, 'pending', ?)`,
+		[id, input.name, input.userId, input.email, Date.now()],
+	)
+	return id
+}
+
+export async function listPendingRoomRequests(): Promise<RoomRequest[]> {
+	const rows = await many<{
+		id: string
+		name: string
+		email: string
+		createdAt: number | string
+	}>(
+		`select id, name, email, created_at as "createdAt"
+		 from room_requests where status = 'pending' order by created_at`,
+	)
+	return rows.map(row => ({
+		id: row.id,
+		name: row.name,
+		email: row.email,
+		createdAt: Number(row.createdAt),
+	}))
+}
+
+export async function pendingRoomRequest(id: string) {
+	return one<{ id: string; name: string }>(
+		`select id, name from room_requests where id = ? and status = 'pending'`,
+		[id],
+	)
+}
+
+export async function setRoomRequestStatus(
+	id: string,
+	status: 'approved' | 'rejected',
+) {
+	await run(
+		`update room_requests set status = ? where id = ? and status = 'pending'`,
+		[status, id],
+	)
+}
+
+export async function listPresence() {
+	const rows = await many<{
+		sn: string
+		offlineSince: number | string | null
+		previousRoomId: string | null
+	}>(
+		`select sn, offline_since as "offlineSince", previous_room_id as "previousRoomId"
+		 from device_presence`,
+	)
+	return new Map(
+		rows.map(row => [
+			row.sn,
+			{
+				offlineSince: row.offlineSince === null ? null : Number(row.offlineSince),
+				previousRoomId: row.previousRoomId,
+			},
+		]),
+	)
+}
+
+export async function savePresence(
+	sn: string,
+	offlineSince: number | null,
+	previousRoomId: string | null,
+) {
+	await savePresenceMany([{ sn, offlineSince, previousRoomId }])
+}
+
+export async function savePresenceMany(
+	rows: { sn: string; offlineSince: number | null; previousRoomId: string | null }[],
+) {
+	await runBatch(
+		rows.map(row => ({
+			text: `insert into device_presence (sn, offline_since, previous_room_id)
+			 values (?, ?, ?)
+			 on conflict(sn) do update set
+			   offline_since = excluded.offline_since,
+			   previous_room_id = excluded.previous_room_id`,
+			params: [row.sn, row.offlineSince, row.previousRoomId],
+		})),
+	)
+}
+
+export async function assignDeviceRooms(
+	rows: { sn: string; roomId: string | null }[],
+) {
+	await runBatch(
+		rows.map(row =>
+			row.roomId
+				? {
+						text: `insert into room_devices (sn, room_id) values (?, ?)
+						 on conflict(sn) do update set room_id = excluded.room_id`,
+						params: [row.sn, row.roomId],
+					}
+				: {
+						text: 'delete from room_devices where sn = ?',
+						params: [row.sn],
+					},
+		),
+	)
+}
+
+export async function listAuditPage(page: number, pageSize: number) {
+	await pruneAuditIfDue()
+	const totalRow = await one<{ count: number | string }>(
+		'select count(*) as count from audit_log',
+	)
+	const total = Number(totalRow?.count ?? 0)
+	const pages = Math.max(1, Math.ceil(total / pageSize))
+	const safePage = Math.min(Math.max(1, page), pages)
+	const rows = await many<AuditEntry>(
+		`select id, at, email, action, sn, detail, ok
+		 from audit_log order by id desc limit ? offset ?`,
+		[pageSize, (safePage - 1) * pageSize],
+	)
+	return {
+		entries: rows.map(row => ({
+			...row,
+			id: Number(row.id),
+			at: Number(row.at),
+			ok: Number(row.ok),
+		})),
+		page: safePage,
+		pageSize,
+		total,
+		pages,
+	}
 }

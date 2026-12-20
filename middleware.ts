@@ -10,7 +10,9 @@ const PUBLIC_PATHS = new Set([
 
 export function middleware(request: NextRequest) {
 	const { pathname } = request.nextUrl
-	if (PUBLIC_PATHS.has(pathname)) return NextResponse.next()
+	if (PUBLIC_PATHS.has(pathname) || pathname.startsWith('/devices/')) {
+		return NextResponse.next()
+	}
 
 	const session = request.cookies.get('ef_session')?.value
 	if (session) return NextResponse.next()

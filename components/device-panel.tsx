@@ -7,6 +7,7 @@ import {
 	CollapsibleSection,
 	usageSummary,
 } from '@/components/collapsible-section'
+import { DeviceImage } from '@/components/device-image'
 import { DeviceStatsPanel } from '@/components/device-stats'
 import {
 	Metric,
@@ -17,6 +18,7 @@ import {
 	textLinkClass,
 } from '@/components/ui'
 import type { SessionUser } from '@/lib/auth'
+import type { PlacedDevice } from '@/lib/rooms'
 import {
 	formatMinutes,
 	formatNumber,
@@ -36,6 +38,7 @@ export function DevicePanel({
 	viewer: SessionUser
 }) {
 	const [quota, setQuota] = useState<Quota | null>(null)
+	const [device, setDevice] = useState<PlacedDevice | null>(null)
 	const [error, setError] = useState<string | null>(null)
 	const [loading, setLoading] = useState(true)
 	const [busyAction, setBusyAction] = useState<string | null>(null)
@@ -53,6 +56,22 @@ export function DevicePanel({
 			alive.current = false
 		}
 	}, [])
+
+	useEffect(() => {
+		let cancelled = false
+		requestJson<{ devices: PlacedDevice[] }>('/api/devices')
+			.then(data => {
+				if (!cancelled) {
+					setDevice(data.devices.find(item => item.sn === sn) ?? null)
+				}
+			})
+			.catch(() => {
+				if (!cancelled) setDevice(null)
+			})
+		return () => {
+			cancelled = true
+		}
+	}, [sn])
 
 	useEffect(() => {
 		let cancelled = false
@@ -122,11 +141,17 @@ export function DevicePanel({
 			<Link href='/' className={textLinkClass}>
 				До списку
 			</Link>
-			<header className='mt-4 mb-8'>
-				<h1 className='text-xl font-semibold tracking-tight text-foreground'>
-					Керування
-				</h1>
-				<p className='mt-2 font-mono text-xs text-muted'>{sn}</p>
+			<header className='mt-4 mb-8 flex items-center gap-4'>
+				<DeviceImage
+					productName={device?.productName}
+					name={device?.deviceName || device?.productName || sn}
+				/>
+				<div className='min-w-0'>
+					<h1 className='truncate text-xl font-semibold tracking-tight text-foreground'>
+						{device?.deviceName || device?.productName || 'Керування'}
+					</h1>
+					<p className='mt-2 font-mono text-xs text-muted'>{sn}</p>
+				</div>
 			</header>
 
 			<div className='space-y-6'>

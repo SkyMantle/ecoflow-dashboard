@@ -48,7 +48,7 @@ export function OutletSwitch({
 
 	return (
 		<div>
-			<div className='flex items-center justify-between gap-4'>
+			<div className='flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between'>
 				<div>
 					<div className='text-sm font-medium text-foreground'>{label}</div>
 					<div className='mt-1 text-sm text-muted'>
@@ -62,7 +62,7 @@ export function OutletSwitch({
 					aria-label={label}
 					disabled={busy}
 					onClick={toggle}
-					className={on ? primaryButtonClass : secondaryButtonClass}
+					className={`${on ? primaryButtonClass : secondaryButtonClass} w-full sm:w-auto`}
 				>
 					{busy ? 'Зачекайте' : on ? 'Вимкнути' : 'Увімкнути'}
 				</button>
