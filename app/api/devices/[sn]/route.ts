@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { toErrorResponse } from '@/lib/api-error'
 import { assertDeviceVisible, requireUser } from '@/lib/auth'
+import { noteLowCharge } from '@/lib/charge-alert'
 import { getDeviceQuota } from '@/lib/ecoflow'
 import { recordSample } from '@/lib/stats'
 import { HttpError } from '@/lib/http-error'
@@ -22,6 +23,7 @@ export async function GET(
 		await assertDeviceVisible(user, sn)
 		const quota = await getDeviceQuota(sn)
 		await recordSample(sn, quota)
+		await noteLowCharge(user, sn, quota)
 		return NextResponse.json({ sn, quota })
 	} catch (error) {
 		return toErrorResponse(error)

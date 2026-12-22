@@ -22,6 +22,7 @@ import type { PlacedDevice } from '@/lib/rooms'
 import {
 	formatMinutes,
 	formatNumber,
+	isLowStationCharge,
 	readSnapshot,
 	type PowerSnapshot,
 	type Quota,
@@ -157,6 +158,13 @@ export function DevicePanel({
 			<div className='space-y-6'>
 				{notice ? <Notice tone={notice.tone}>{notice.text}</Notice> : null}
 				{error ? <Notice tone='danger'>{error}</Notice> : null}
+				{snapshot && isLowStationCharge(snapshot) && snapshot.soc !== null ? (
+					<Notice tone='warning'>
+						Низький заряд:{' '}
+						{(device?.deviceName || device?.productName || sn).trim()} —{' '}
+						{formatNumber(snapshot.soc)}%. Потрібно зарядити.
+					</Notice>
+				) : null}
 				{loading ? (
 					<p className='text-sm text-muted'>Завантаження стану</p>
 				) : null}

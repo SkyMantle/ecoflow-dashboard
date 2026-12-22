@@ -21,6 +21,7 @@ import type { RoomRecord } from '@/lib/db'
 import type { PlacedDevice } from '@/lib/rooms'
 import {
 	formatNumber,
+	isLowStationCharge,
 	readSnapshot,
 	type Quota,
 } from '@/lib/quota'
@@ -129,6 +130,22 @@ export function Dashboard({ viewer }: { viewer: SessionUser }) {
 		}
 	}, [onlineKey])
 
+	const lowStations =
+		devices?.flatMap(device => {
+			if (device.online !== 1) return []
+			const quota = quotas[device.sn]?.data
+			if (!quota) return []
+			const snapshot = readSnapshot(quota)
+			if (!isLowStationCharge(snapshot) || snapshot.soc === null) return []
+			return [
+				{
+					sn: device.sn,
+					name: (device.deviceName || device.productName || device.sn).trim(),
+					soc: snapshot.soc,
+				},
+			]
+		}) ?? []
+
 	const listReady = devices !== null
 
 	useEffect(() => {
@@ -216,6 +233,18 @@ export function Dashboard({ viewer }: { viewer: SessionUser }) {
 						{warning}
 					</Notice>
 				))}
+				{lowStations.length > 0 ? (
+					<Notice tone='warning'>
+						<p className='font-medium'>Низький заряд. Потрібно зарядити:</p>
+						<ul className='mt-2 list-disc space-y-1 pl-5'>
+							{lowStations.map(station => (
+								<li key={station.sn}>
+									{station.name} — {formatNumber(station.soc)}%
+								</li>
+							))}
+						</ul>
+					</Notice>
+				) : null}
 				{!devices && !error ? (
 					<p className='text-sm text-muted'>Завантаження списку</p>
 				) : null}
@@ -499,6 +528,15 @@ function DeviceCard({
 
 				{online && quota?.error ? (
 					<Notice tone='danger'>{quota.error}</Notice>
+				) : null}
+
+				{online && snapshot && isLowStationCharge(snapshot) && snapshot.soc !== null ? (
+					<div className='mb-4'>
+						<Notice tone='warning'>
+							Низький заряд: {title} — {formatNumber(snapshot.soc)}%. Потрібно
+							зарядити.
+						</Notice>
+					</div>
 				) : null}
 
 				{online && !quota ? (

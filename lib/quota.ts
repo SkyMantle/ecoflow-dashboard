@@ -237,6 +237,16 @@ function brightnessPercent(raw: number | null): number | null {
 	return Math.round((raw * 100) / 1023)
 }
 
+export const LOW_CHARGE_PERCENT = 30
+
+export function isLowStationCharge(snapshot: PowerSnapshot | null) {
+	return (
+		snapshot?.kind === 'station' &&
+		snapshot.soc !== null &&
+		snapshot.soc < LOW_CHARGE_PERCENT
+	)
+}
+
 export function formatNumber(value: number): string {
 	return new Intl.NumberFormat('uk-UA').format(value)
 }

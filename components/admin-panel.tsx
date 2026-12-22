@@ -63,6 +63,7 @@ const actionLabel: Record<string, string> = {
 	rename_device: 'Змінено назву пристрою',
 	grant_room_right: 'Надано право створювати кімнати',
 	revoke_room_right: 'Забрано право створювати кімнати',
+	low_charge: 'Попередження: низький заряд',
 }
 
 type Tool =
@@ -1013,7 +1014,11 @@ export function AdminPanel({ viewer }: { viewer: SessionUser }) {
 												) : null}
 											</td>
 											<td className='py-3'>
-												{entry.ok ? 'Успіх' : 'Відхилено'}
+												{entry.action === 'low_charge'
+													? 'Попередження'
+													: entry.ok
+														? 'Успіх'
+														: 'Відхилено'}
 											</td>
 										</tr>
 									))}
