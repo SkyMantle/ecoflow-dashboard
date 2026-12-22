@@ -10,7 +10,9 @@ export function PageFrame({
 	const maxWidth = width === 'wide' ? 'max-w-5xl' : 'max-w-3xl'
 	return (
 		<main className='min-h-full bg-background'>
-			<div className={`mx-auto w-full ${maxWidth} px-6 py-10`}>{children}</div>
+			<div className={`mx-auto w-full min-w-0 ${maxWidth} px-4 py-8 sm:px-6 sm:py-10`}>
+				{children}
+			</div>
 		</main>
 	)
 }

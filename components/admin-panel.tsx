@@ -51,6 +51,8 @@ const actionLabel: Record<string, string> = {
 	show_device: 'Показано пристрій',
 	add_ecoflow_account: 'Додано акаунт EcoFlow',
 	remove_ecoflow_account: 'Прибрано акаунт EcoFlow',
+	add_ecoflow_app_account: 'Додано вхід застосунку EcoFlow',
+	remove_ecoflow_app_account: 'Прибрано вхід застосунку EcoFlow',
 	create_room: 'Створено кімнату',
 	rename_room: 'Перейменовано кімнату',
 	delete_room: 'Видалено кімнату',
@@ -63,7 +65,21 @@ const actionLabel: Record<string, string> = {
 	revoke_room_right: 'Забрано право створювати кімнати',
 }
 
-type Tool = 'users' | 'roomRequests' | 'rights' | 'accounts' | 'rooms' | 'devices' | 'log'
+type Tool =
+	| 'users'
+	| 'roomRequests'
+	| 'rights'
+	| 'accounts'
+	| 'appAccounts'
+	| 'rooms'
+	| 'devices'
+	| 'log'
+
+interface EcoflowAppAccountView {
+	id: string
+	label: string
+	email: string
+}
 
 interface RoomRight {
 	id: string
@@ -93,6 +109,7 @@ export function AdminPanel({ viewer }: { viewer: SessionUser }) {
 	const [devices, setDevices] = useState<AdminDevice[] | null>(null)
 	const [rooms, setRooms] = useState<RoomRecord[] | null>(null)
 	const [accounts, setAccounts] = useState<EcoflowAccountView[] | null>(null)
+	const [appAccounts, setAppAccounts] = useState<EcoflowAppAccountView[] | null>(null)
 	const [users, setUsers] = useState<PendingUser[] | null>(null)
 	const [entries, setEntries] = useState<AuditEntry[] | null>(null)
 	const [logPage, setLogPage] = useState(1)
@@ -104,6 +121,10 @@ export function AdminPanel({ viewer }: { viewer: SessionUser }) {
 	const [label, setLabel] = useState('')
 	const [accessKey, setAccessKey] = useState('')
 	const [secretKey, setSecretKey] = useState('')
+	const [appLabel, setAppLabel] = useState('')
+	const [appEmail, setAppEmail] = useState('')
+	const [appPassword, setAppPassword] = useState('')
+	const [busyAppAccount, setBusyAppAccount] = useState(false)
 	const [roomName, setRoomName] = useState('')
 	const [busyRoom, setBusyRoom] = useState<string | null>(null)
 	const [editingRoom, setEditingRoom] = useState<string | null>(null)
@@ -127,16 +148,19 @@ export function AdminPanel({ viewer }: { viewer: SessionUser }) {
 	}
 
 	async function load() {
-		const [deviceData, accountData, userData, requestData, rightsData] = await Promise.all([
-			requestJson<{ devices: AdminDevice[]; rooms?: RoomRecord[] }>('/api/admin/devices'),
-			requestJson<{ accounts: EcoflowAccountView[] }>('/api/admin/accounts'),
-			requestJson<{ users: PendingUser[] }>('/api/admin/users'),
-			requestJson<{ requests: RoomRequest[] }>('/api/admin/room-requests'),
-			requestJson<{ users: RoomRight[] }>('/api/admin/room-rights'),
-		])
+		const [deviceData, accountData, appAccountData, userData, requestData, rightsData] =
+			await Promise.all([
+				requestJson<{ devices: AdminDevice[]; rooms?: RoomRecord[] }>('/api/admin/devices'),
+				requestJson<{ accounts: EcoflowAccountView[] }>('/api/admin/accounts'),
+				requestJson<{ accounts: EcoflowAppAccountView[] }>('/api/admin/app-accounts'),
+				requestJson<{ users: PendingUser[] }>('/api/admin/users'),
+				requestJson<{ requests: RoomRequest[] }>('/api/admin/room-requests'),
+				requestJson<{ users: RoomRight[] }>('/api/admin/room-rights'),
+			])
 		setDevices(deviceData.devices)
 		setRooms(deviceData.rooms ?? [])
 		setAccounts(accountData.accounts)
+		setAppAccounts(appAccountData.accounts)
 		setUsers(userData.users)
 		setRoomRequests(requestData.requests)
 		setRoomRights(rightsData.users)
@@ -148,6 +172,7 @@ export function AdminPanel({ viewer }: { viewer: SessionUser }) {
 		Promise.all([
 			requestJson<{ devices: AdminDevice[]; rooms?: RoomRecord[] }>('/api/admin/devices'),
 			requestJson<{ accounts: EcoflowAccountView[] }>('/api/admin/accounts'),
+			requestJson<{ accounts: EcoflowAppAccountView[] }>('/api/admin/app-accounts'),
 			requestJson<{ users: PendingUser[] }>('/api/admin/users'),
 			requestJson<{ requests: RoomRequest[] }>('/api/admin/room-requests'),
 			requestJson<{ users: RoomRight[] }>('/api/admin/room-rights'),
@@ -155,18 +180,29 @@ export function AdminPanel({ viewer }: { viewer: SessionUser }) {
 				'/api/admin/log?page=1',
 			),
 		])
-			.then(([deviceData, accountData, userData, requestData, rightsData, logData]) => {
+			.then(
+				([
+					deviceData,
+					accountData,
+					appAccountData,
+					userData,
+					requestData,
+					rightsData,
+					logData,
+				]) => {
 				if (cancelled) return
 				setDevices(deviceData.devices)
 				setRooms(deviceData.rooms ?? [])
 				setAccounts(accountData.accounts)
+				setAppAccounts(appAccountData.accounts)
 				setUsers(userData.users)
 				setRoomRequests(requestData.requests)
 				setRoomRights(rightsData.users)
 				setEntries(logData.entries)
 				setLogPage(logData.page)
 				setLogPages(logData.pages)
-			})
+			},
+			)
 			.catch(reason => {
 				if (!cancelled) {
 					setError(reason instanceof Error ? reason.message : 'Невідома помилка')
@@ -212,6 +248,48 @@ export function AdminPanel({ viewer }: { viewer: SessionUser }) {
 			setError(reason instanceof Error ? reason.message : 'Невідома помилка')
 		} finally {
 			setBusyAccount(false)
+		}
+	}
+
+	async function addAppAccount(event: FormEvent) {
+		event.preventDefault()
+		setBusyAppAccount(true)
+		setError(null)
+		try {
+			await requestJson('/api/admin/app-accounts', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					label: appLabel,
+					email: appEmail,
+					password: appPassword,
+				}),
+			})
+			setAppLabel('')
+			setAppEmail('')
+			setAppPassword('')
+			await load()
+		} catch (reason) {
+			setError(reason instanceof Error ? reason.message : 'Невідома помилка')
+		} finally {
+			setBusyAppAccount(false)
+		}
+	}
+
+	async function removeAppAccount(id: string) {
+		setBusyAppAccount(true)
+		setError(null)
+		try {
+			await requestJson('/api/admin/app-accounts', {
+				method: 'DELETE',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ id }),
+			})
+			await load()
+		} catch (reason) {
+			setError(reason instanceof Error ? reason.message : 'Невідома помилка')
+		} finally {
+			setBusyAppAccount(false)
 		}
 	}
 
@@ -400,6 +478,12 @@ export function AdminPanel({ viewer }: { viewer: SessionUser }) {
 					</ToolButton>
 					<ToolButton current={tool === 'accounts'} onClick={() => setTool('accounts')}>
 						Акаунти EcoFlow
+					</ToolButton>
+					<ToolButton
+						current={tool === 'appAccounts'}
+						onClick={() => setTool('appAccounts')}
+					>
+						Вхід застосунку
 					</ToolButton>
 					<ToolButton current={tool === 'rooms'} onClick={() => setTool('rooms')}>
 						Кімнати
@@ -609,6 +693,84 @@ export function AdminPanel({ viewer }: { viewer: SessionUser }) {
 						</label>
 						<button type='submit' disabled={busyAccount} className={primaryButtonClass}>
 							{busyAccount ? 'Перевіряю ключі' : 'Додати акаунт'}
+						</button>
+					</form>
+				</Panel>
+				) : null}
+				{tool === 'appAccounts' ? (
+				<Panel title='Вхід застосунку EcoFlow'>
+					<p className='text-sm leading-6 text-muted'>
+						Пошта і пароль від застосунку потрібні для генераторів. Ключі
+						розробника їх не читають. Для Hammer і Кордон додайте окремі логіни.
+					</p>
+					{!appAccounts ? (
+						<p className='mt-4 text-sm text-muted'>Завантаження</p>
+					) : appAccounts.length === 0 ? (
+						<p className='mt-4 text-sm text-muted'>Логінів застосунку ще немає.</p>
+					) : (
+						<ul className='mt-4 divide-y divide-line'>
+							{appAccounts.map(account => (
+								<li
+									key={account.id}
+									className='flex items-center justify-between gap-4 py-4 first:pt-0 last:pb-0'
+								>
+									<div className='min-w-0'>
+										<div className='truncate text-sm font-medium text-foreground'>
+											{account.label}
+										</div>
+										<div className='mt-1 text-sm text-muted'>{account.email}</div>
+									</div>
+									<button
+										type='button'
+										disabled={busyAppAccount}
+										onClick={() => removeAppAccount(account.id)}
+										className={secondaryButtonClass}
+									>
+										Прибрати
+									</button>
+								</li>
+							))}
+						</ul>
+					)}
+					<form className='mt-5 space-y-4' onSubmit={addAppAccount}>
+						<label className='block text-sm font-medium text-foreground'>
+							Назва
+							<input
+								value={appLabel}
+								onChange={event => setAppLabel(event.target.value)}
+								required
+								maxLength={40}
+								className={inputClass}
+							/>
+						</label>
+						<label className='block text-sm font-medium text-foreground'>
+							Пошта застосунку
+							<input
+								value={appEmail}
+								onChange={event => setAppEmail(event.target.value)}
+								type='email'
+								required
+								autoComplete='off'
+								className={inputClass}
+							/>
+						</label>
+						<label className='block text-sm font-medium text-foreground'>
+							Пароль застосунку
+							<input
+								value={appPassword}
+								onChange={event => setAppPassword(event.target.value)}
+								type='password'
+								required
+								autoComplete='new-password'
+								className={inputClass}
+							/>
+						</label>
+						<button
+							type='submit'
+							disabled={busyAppAccount}
+							className={primaryButtonClass}
+						>
+							{busyAppAccount ? 'Перевіряю вхід' : 'Додати вхід'}
 						</button>
 					</form>
 				</Panel>

@@ -11,7 +11,7 @@ export function AccountBar({ viewer }: { viewer: SessionUser }) {
 
 	return (
 		<div className='mb-8 flex flex-wrap items-center justify-between gap-3'>
-			<p className='text-sm text-muted'>
+			<p className='min-w-0 break-all text-sm text-muted'>
 				{viewer.name}
 				<span className='mx-2 text-line'>/</span>
 				{viewer.email}

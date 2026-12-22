@@ -4,6 +4,11 @@ import {
 	listSavedEcoflowAccounts,
 	replaceAccountDevices,
 } from '@/lib/db'
+import {
+	getAppDeviceQuota,
+	isGeneratorSerial,
+	setAppDeviceCommand,
+} from '@/lib/ecoflow-app'
 import { HttpError } from '@/lib/http-error'
 import { decryptSecret } from '@/lib/secret'
 
@@ -254,18 +259,34 @@ async function accountForSerial(sn: string) {
 export async function getDeviceQuota(
 	sn: string,
 ): Promise<Record<string, unknown>> {
+	if (isGeneratorSerial(sn)) {
+		return getAppDeviceQuota(sn)
+	}
 	// GET підписується лише accessKey, nonce і timestamp.
 	// Серійний номер лишається в query: якщо додати його в підпис, EU API відповідає 8521.
-	const account = await accountForSerial(sn)
-	const headers = buildHeaders(account)
-	const url = new URL(`${BASE_URL}/iot-open/sign/device/quota/all`)
-	url.searchParams.set('sn', sn)
-	const res = await fetch(url.toString(), { headers, cache: 'no-store' })
-	const json = await readResponse<Record<string, unknown>>(res)
-	return json.data ?? {}
+	try {
+		const account = await accountForSerial(sn)
+		const headers = buildHeaders(account)
+		const url = new URL(`${BASE_URL}/iot-open/sign/device/quota/all`)
+		url.searchParams.set('sn', sn)
+		const res = await fetch(url.toString(), { headers, cache: 'no-store' })
+		const json = await readResponse<Record<string, unknown>>(res)
+		return json.data ?? {}
+	} catch (error) {
+		if (
+			error instanceof HttpError &&
+			error.message.includes('not allowed to get device info')
+		) {
+			return getAppDeviceQuota(sn)
+		}
+		throw error
+	}
 }
 
 export async function setDeviceQuota(command: DeviceCommand): Promise<unknown> {
+	if (isGeneratorSerial(command.sn) && command.protocol === 'legacy') {
+		return setAppDeviceCommand(command.sn, command.operateType, command.params)
+	}
 	const account = await accountForSerial(command.sn)
 	const fullBody = commandBody(command)
 	const headers = buildHeaders(account, fullBody)

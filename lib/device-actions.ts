@@ -156,12 +156,21 @@ const PLUG_ACTIONS: Record<string, ActionSpec> = {
 	},
 }
 
+const GENERATOR_ACTIONS: Record<string, ActionSpec> = {
+	motor: binary((sn, enabled) =>
+		legacy(sn, 2, 'motorCtrl', { enable: enabled }),
+	),
+	ac: binary((sn, enabled) => legacy(sn, 2, 'acCtrl', { enable: enabled })),
+}
+
 const DELTA3_SERIAL = /^(D3N|D3M)/
 const PLUG_SERIAL = /^HW52/
+const GENERATOR_SERIAL = /^(DG21|DGEB)/
 
 function actionsFor(sn: string): Record<string, ActionSpec> {
 	if (DELTA3_SERIAL.test(sn)) return DELTA3_ACTIONS
 	if (PLUG_SERIAL.test(sn)) return PLUG_ACTIONS
+	if (GENERATOR_SERIAL.test(sn)) return GENERATOR_ACTIONS
 	return LEGACY_ACTIONS
 }
 

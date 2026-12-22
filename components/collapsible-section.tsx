@@ -51,6 +51,8 @@ export function usageSummary(snapshot: {
 		snapshot.wattsOut === null
 			? null
 			: `${new Intl.NumberFormat('uk-UA').format(snapshot.wattsOut)} Вт`
-	if (snapshot.kind === 'socket') return load ?? '—'
+	if (snapshot.kind === 'socket' || snapshot.kind === 'generator') {
+		return [charge, load].filter(Boolean).join(' · ') || '—'
+	}
 	return [charge, load].filter(Boolean).join(' · ') || '—'
 }

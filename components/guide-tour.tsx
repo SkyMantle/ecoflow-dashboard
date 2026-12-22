@@ -12,7 +12,7 @@ const STEPS = [
 	{
 		target: 'add-room',
 		title: 'Кімнати',
-		text: 'Додати кімнату відкриває форму з назвою. Посібник під нею відкриває ці кроки ще раз.',
+		text: 'Ліве меню відкриває додавання кімнати, посібник і список змін на дошці.',
 	},
 	{
 		target: 'room',
@@ -40,10 +40,12 @@ export function GuideTour({
 	open,
 	hidden,
 	onClose,
+	onTarget,
 }: {
 	open: boolean
 	hidden: boolean
 	onClose: (hide: boolean) => void
+	onTarget?: (target: string) => void
 }) {
 	const [step, setStep] = useState(0)
 	const [hide, setHide] = useState(hidden)
@@ -58,10 +60,17 @@ export function GuideTour({
 
 	useEffect(() => {
 		if (!open) return
+		onTarget?.(current.target)
+		let tries = 0
+		let timer = 0
 		const update = () => {
 			const node = document.querySelector(`[data-guide="${current.target}"]`)
 			if (!(node instanceof HTMLElement)) {
 				setBox(null)
+				if (tries < 8) {
+					tries += 1
+					timer = window.setTimeout(update, 50)
+				}
 				return
 			}
 			node.scrollIntoView({ block: 'center', behavior: 'smooth' })
@@ -71,6 +80,7 @@ export function GuideTour({
 		window.addEventListener('resize', update)
 		window.addEventListener('scroll', update, true)
 		return () => {
+			window.clearTimeout(timer)
 			window.removeEventListener('resize', update)
 			window.removeEventListener('scroll', update, true)
 		}
@@ -92,7 +102,7 @@ export function GuideTour({
 					}}
 				/>
 			) : null}
-			<div className='absolute inset-x-4 bottom-4 mx-auto max-w-md rounded-xl border border-line bg-surface px-5 py-5 md:bottom-8'>
+			<div className='absolute inset-x-4 bottom-4 mx-auto w-auto max-w-[min(28rem,calc(100vw-2rem))] rounded-xl border border-line bg-surface px-4 py-5 sm:px-5 md:bottom-8'>
 				<p className='text-xs font-medium text-muted'>
 					Крок {step + 1} з {STEPS.length}
 				</p>
@@ -106,12 +116,12 @@ export function GuideTour({
 					/>
 					Не нагадувати про посібник
 				</label>
-				<div className='mt-5 flex flex-wrap gap-3'>
+				<div className='mt-5 grid grid-cols-3 gap-2'>
 					<button
 						type='button'
 						disabled={step === 0}
 						onClick={() => setStep(value => value - 1)}
-						className={secondaryButtonClass}
+						className={`${secondaryButtonClass} min-w-0 px-2`}
 					>
 						Назад
 					</button>
@@ -119,7 +129,7 @@ export function GuideTour({
 						<button
 							type='button'
 							onClick={() => setStep(value => value + 1)}
-							className={primaryButtonClass}
+							className={`${primaryButtonClass} min-w-0 px-2`}
 						>
 							Далі
 						</button>
@@ -127,7 +137,7 @@ export function GuideTour({
 						<button
 							type='button'
 							onClick={() => onClose(hide)}
-							className={primaryButtonClass}
+							className={`${primaryButtonClass} min-w-0 px-2`}
 						>
 							Готово
 						</button>
@@ -135,7 +145,7 @@ export function GuideTour({
 					<button
 						type='button'
 						onClick={() => onClose(hide)}
-						className={secondaryButtonClass}
+						className={`${secondaryButtonClass} min-w-0 px-2`}
 					>
 						Закрити
 					</button>

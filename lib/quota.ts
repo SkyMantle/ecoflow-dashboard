@@ -1,6 +1,6 @@
 export type Quota = Record<string, unknown>
 
-export type DeviceFamily = 'legacy' | 'delta3' | 'plug' | 'unknown'
+export type DeviceFamily = 'legacy' | 'delta3' | 'plug' | 'generator' | 'unknown'
 export type DeviceKind = 'station' | 'generator' | 'socket'
 
 export interface PowerSnapshot {
@@ -28,6 +28,7 @@ export interface PowerSnapshot {
 	minDischargeSoc: number | null
 	backupSoc: number | null
 	plugOn: boolean | null
+	motorOn: boolean | null
 	charging: boolean | null
 	volts: number | null
 	amps: number | null
@@ -98,6 +99,13 @@ function sumNumbers(quota: Quota, keys: readonly string[]): number | null {
 function familyOf(quota: Quota): DeviceFamily {
 	const keys = Object.keys(quota)
 	if (
+		'pd.oilVal' in quota ||
+		'pd.motorState' in quota ||
+		'pd.oilMaxOutPower' in quota
+	) {
+		return 'generator'
+	}
+	if (
 		keys.some(
 			key =>
 				key.startsWith('pd.') ||
@@ -123,24 +131,37 @@ export function readSnapshot(quota: Quota): PowerSnapshot {
 		const value = pickNumber(quota, keys)
 		return value === null ? null : value === 1
 	}
+	const generator = family === 'generator'
 	return {
 		family,
 		kind: deviceKind(quota),
-		soc: pickNumber(quota, FIELDS.soc),
-		wattsIn: pickNumber(quota, FIELDS.wattsIn),
-		wattsOut:
-			family === 'plug' ? plugWatts(quota) : pickNumber(quota, FIELDS.wattsOut),
-		acInputWatts: pickNumber(quota, FIELDS.acInputWatts),
-		acOutputWatts: pickNumber(quota, FIELDS.acOutputWatts),
-		pvWatts: pickNumber(quota, FIELDS.pvWatts),
-		usbWatts: sumNumbers(quota, FIELDS.usbWatts),
-		temperature:
-			family === 'plug'
+		soc: generator ? pickNumber(quota, ['pd.oilVal']) : pickNumber(quota, FIELDS.soc),
+		wattsIn: generator ? null : pickNumber(quota, FIELDS.wattsIn),
+		wattsOut: generator
+			? pickNumber(quota, ['pd.totalPower', 'pd.acPower'])
+			: family === 'plug'
+				? plugWatts(quota)
+				: pickNumber(quota, FIELDS.wattsOut),
+		acInputWatts: generator ? null : pickNumber(quota, FIELDS.acInputWatts),
+		acOutputWatts: generator
+			? pickNumber(quota, ['pd.acPower'])
+			: pickNumber(quota, FIELDS.acOutputWatts),
+		pvWatts: generator ? null : pickNumber(quota, FIELDS.pvWatts),
+		usbWatts: generator ? null : sumNumbers(quota, FIELDS.usbWatts),
+		temperature: generator
+			? pickNumber(quota, ['pd.temp'])
+			: family === 'plug'
 				? pickNumber(quota, ['2_1.temp'])
 				: pickNumber(quota, FIELDS.temperature),
-		remainMinutes: pickNumber(quota, FIELDS.remainMinutes),
+		remainMinutes: generator
+			? pickNumber(quota, ['pd.remainTime'])
+			: pickNumber(quota, FIELDS.remainMinutes),
 		controllable: family !== 'unknown',
-		acOn: family === 'delta3' ? flowOn(quota, 'flowInfoAcOut') : legacyOn(FIELDS.acEnabled),
+		acOn: generator
+			? pickBoolean(quota, ['pd.acState'])
+			: family === 'delta3'
+				? flowOn(quota, 'flowInfoAcOut')
+				: legacyOn(FIELDS.acEnabled),
 		ac2On: flowOn(quota, 'flowInfoAc2Out'),
 		dcOn: family === 'delta3' ? flowOn(quota, 'flowInfo12v') : legacyOn(FIELDS.dcEnabled),
 		usbOn: legacyOn(FIELDS.usbEnabled),
@@ -155,15 +176,25 @@ export function readSnapshot(quota: Quota): PowerSnapshot {
 		minDischargeSoc: pickNumber(quota, FIELDS.minDischargeSoc),
 		backupSoc: pickNumber(quota, FIELDS.backupSoc),
 		plugOn: pickBoolean(quota, ['2_1.switchSta']),
+		motorOn: pickBoolean(quota, ['pd.motorState']),
 		charging: chargeState(quota, family),
-		volts: pickNumber(quota, ['2_1.volt']),
-		amps: scaled(quota, '2_1.current', 1000),
+		volts: generator
+			? millivolts(quota, 'pd.acVol')
+			: pickNumber(quota, ['2_1.volt']),
+		amps: generator ? scaled(quota, 'pd.acCur', 1000) : scaled(quota, '2_1.current', 1000),
 		brightness: brightnessPercent(pickNumber(quota, ['2_1.brightness'])),
 	}
 }
 
+function millivolts(quota: Quota, key: string) {
+	const value = pickNumber(quota, [key])
+	if (value === null) return null
+	return value > 1000 ? Math.round(value / 100) / 10 : value
+}
+
 export function deviceKind(quota: Quota): DeviceKind {
 	if (familyOf(quota) === 'plug') return 'socket'
+	if (familyOf(quota) === 'generator') return 'generator'
 	const joined = Object.keys(quota).join(' ').toLowerCase()
 	if (
 		joined.includes('oil') ||

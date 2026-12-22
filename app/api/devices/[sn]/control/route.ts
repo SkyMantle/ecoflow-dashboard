@@ -7,6 +7,7 @@ import { setDeviceQuota } from '@/lib/ecoflow'
 import { HttpError } from '@/lib/http-error'
 
 export const dynamic = 'force-dynamic'
+export const maxDuration = 20
 
 export async function POST(
 	req: Request,

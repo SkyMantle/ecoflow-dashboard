@@ -160,6 +160,13 @@ async function initNeon() {
 			user_id text primary key,
 			guide_hidden integer not null default 0
 		)`,
+		`create table if not exists ecoflow_app_accounts (
+			id text primary key,
+			label text not null,
+			email text not null unique,
+			password_enc text not null,
+			created_at bigint not null
+		)`,
 	]
 	for (const statement of statements) await sql.query(statement)
 	await seedAdmin(async (text, params) => (await sql.query(postgres(text), params)) as Record<string, unknown>[])
@@ -303,6 +310,13 @@ function openSqlite(): SqliteDatabase {
 			user_id text primary key,
 			guide_hidden integer not null default 0
 		);
+		create table if not exists ecoflow_app_accounts (
+			id text primary key,
+			label text not null,
+			email text not null unique,
+			password_enc text not null,
+			created_at integer not null
+		);
 	`)
 	ensureSqliteColumns(db)
 	globalForDb.ecoflowDb = db
@@ -376,6 +390,13 @@ function ensureSqliteColumns(db: SqliteDatabase) {
 		create table if not exists user_prefs (
 			user_id text primary key,
 			guide_hidden integer not null default 0
+		);
+		create table if not exists ecoflow_app_accounts (
+			id text primary key,
+			label text not null,
+			email text not null unique,
+			password_enc text not null,
+			created_at integer not null
 		);
 	`)
 }
@@ -549,6 +570,70 @@ export async function listSavedEcoflowAccounts(): Promise<SavedEcoflowAccount[]>
 		accessKey: row.accessKey,
 		secretEnc: row.secretEnc,
 	}))
+}
+
+export interface EcoflowAppAccount {
+	id: string
+	label: string
+	email: string
+	passwordEnc: string
+}
+
+async function ensureEcoflowAppAccounts() {
+	await run(
+		`create table if not exists ecoflow_app_accounts (
+			id text primary key,
+			label text not null,
+			email text not null unique,
+			password_enc text not null,
+			created_at bigint not null
+		)`,
+	)
+}
+
+export async function listEcoflowAppAccounts(): Promise<EcoflowAppAccount[]> {
+	await ensureEcoflowAppAccounts()
+	const rows = await many<{
+		id: string
+		label: string
+		email: string
+		passwordEnc: string
+	}>(
+		`select id, label, email, password_enc as "passwordEnc"
+		 from ecoflow_app_accounts order by created_at`,
+	)
+	return rows.map(row => ({
+		id: row.id,
+		label: row.label,
+		email: row.email,
+		passwordEnc: row.passwordEnc,
+	}))
+}
+
+export async function insertEcoflowAppAccount(account: EcoflowAppAccount) {
+	await ensureEcoflowAppAccounts()
+	await run(
+		`insert into ecoflow_app_accounts (id, label, email, password_enc, created_at)
+		 values (?, ?, ?, ?, ?)`,
+		[account.id, account.label, account.email, account.passwordEnc, Date.now()],
+	)
+}
+
+export async function deleteEcoflowAppAccount(id: string) {
+	await ensureEcoflowAppAccounts()
+	const existing = await one<{ id: string }>(
+		'select id from ecoflow_app_accounts where id = ?',
+		[id],
+	)
+	if (!existing) return false
+	await run('delete from ecoflow_app_accounts where id = ?', [id])
+	return true
+}
+
+export async function savedEcoflowAppEmails() {
+	await ensureEcoflowAppAccounts()
+	const rows = await many<{ email: string }>('select email from ecoflow_app_accounts')
+	return new Set(rows.map(row => row.email))
 }
 
 export async function savedEcoflowAccessKeys() {

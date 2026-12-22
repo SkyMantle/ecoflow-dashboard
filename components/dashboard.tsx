@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { useEffect, useState, type FormEvent } from 'react'
 import { AccountBar } from '@/components/account-bar'
+import { BoardMenu } from '@/components/board-menu'
 import { usageSummary } from '@/components/collapsible-section'
 import { DeviceImage } from '@/components/device-image'
 import { GuideTour } from '@/components/guide-tour'
@@ -14,7 +15,6 @@ import {
 	Status,
 	primaryButtonClass,
 	secondaryButtonClass,
-	textLinkClass,
 } from '@/components/ui'
 import type { SessionUser } from '@/lib/auth'
 import type { RoomRecord } from '@/lib/db'
@@ -46,6 +46,7 @@ export function Dashboard({ viewer }: { viewer: SessionUser }) {
 	const [guideOpen, setGuideOpen] = useState(false)
 	const [guideHidden, setGuideHidden] = useState(false)
 	const [canCreateRooms, setCanCreateRooms] = useState(viewer.role === 'admin')
+	const [menuOpen, setMenuOpen] = useState(false)
 
 	useEffect(() => {
 		let cancelled = false
@@ -150,31 +151,21 @@ export function Dashboard({ viewer }: { viewer: SessionUser }) {
 
 	return (
 		<PageFrame>
+			<BoardMenu
+				open={menuOpen}
+				onOpen={() => setMenuOpen(true)}
+				onClose={() => setMenuOpen(false)}
+				onAddRoom={() => {
+					setRoomNotice(null)
+					setRoomOpen(true)
+				}}
+				onGuide={() => setGuideOpen(true)}
+			/>
 			<AccountBar viewer={viewer} />
 			<header className='mb-8'>
 				<h1 className='text-xl font-semibold tracking-tight text-foreground'>
 					Станції
 				</h1>
-				<div className='mt-2 flex flex-col items-start'>
-					<button
-						type='button'
-						onClick={() => {
-							setRoomNotice(null)
-							setRoomOpen(true)
-						}}
-						className={textLinkClass}
-						data-guide='add-room'
-					>
-						Додати кімнату
-					</button>
-					<button
-						type='button'
-						onClick={() => setGuideOpen(true)}
-						className={textLinkClass}
-					>
-						Посібник
-					</button>
-				</div>
 			</header>
 
 			<div className='space-y-6'>
@@ -244,18 +235,19 @@ export function Dashboard({ viewer }: { viewer: SessionUser }) {
 									devices={group.devices}
 									quotas={quotas}
 									onOutletChanged={refreshSerial}
+									defaultOpen={group.name !== 'Неактивні'}
 									guide={
 										group.name === 'Неактивні'
 											? 'inactive'
-											: group.id === rooms[0]?.id
+											: group.id === rooms.find(room => room.name !== 'Неактивні')?.id
 												? 'room'
 												: undefined
 									}
 								/>
 							) : (
-								<ul key={group.id} className='grid gap-4 md:grid-cols-2'>
+								<ul key={group.id} className='grid min-w-0 gap-4 md:grid-cols-2'>
 									{group.devices.map(device => (
-										<li key={device.sn}>
+										<li key={device.sn} className='min-w-0'>
 											<DeviceCard
 												device={device}
 												quota={quotas[device.sn]}
@@ -271,6 +263,9 @@ export function Dashboard({ viewer }: { viewer: SessionUser }) {
 			<GuideTour
 				open={guideOpen}
 				hidden={guideHidden}
+				onTarget={target => {
+					if (target === 'add-room') setMenuOpen(true)
+				}}
 				onClose={hide => {
 					setGuideOpen(false)
 					setGuideHidden(hide)
@@ -310,7 +305,7 @@ function RoomDialog({
 				aria-modal='true'
 				aria-labelledby='room-dialog-title'
 				onSubmit={onSubmit}
-				className='w-full max-w-md rounded-xl border border-line bg-surface px-6 py-6'
+				className='w-full max-w-md min-w-0 rounded-xl border border-line bg-surface px-5 py-5 sm:px-6 sm:py-6'
 			>
 				<h2 id='room-dialog-title' className='text-base font-semibold text-foreground'>
 					Додати кімнату
@@ -351,6 +346,7 @@ function RoomBlock({
 	quotas,
 	onOutletChanged,
 	guide,
+	defaultOpen = true,
 }: {
 	name: string
 	kind: 'room' | 'loose'
@@ -358,8 +354,9 @@ function RoomBlock({
 	quotas: Record<string, QuotaState>
 	onOutletChanged: (sn: string) => void
 	guide?: 'room' | 'inactive'
+	defaultOpen?: boolean
 }) {
-	const [open, setOpen] = useState(true)
+	const [open, setOpen] = useState(defaultOpen)
 	const online = devices.filter(device => device.online === 1).length
 	const summary =
 		devices.length === 0
@@ -369,7 +366,7 @@ function RoomBlock({
 	return (
 		<section
 			data-guide={guide}
-			className='rounded-xl border border-line bg-surface px-4 py-5 md:px-6'
+			className='min-w-0 rounded-xl border border-line bg-surface px-3 py-4 sm:px-4 sm:py-5 md:px-6'
 		>
 			<button
 				type='button'
@@ -397,9 +394,9 @@ function RoomBlock({
 							У цій кімнаті ще немає пристроїв.
 						</p>
 					) : (
-						<ul className='grid gap-4 md:grid-cols-2'>
+						<ul className='grid min-w-0 gap-4 md:grid-cols-2'>
 							{devices.map(device => (
-								<li key={device.sn}>
+								<li key={device.sn} className='min-w-0'>
 									<DeviceCard
 										device={device}
 										quota={quotas[device.sn]}
@@ -447,7 +444,7 @@ function DeviceCard({
 
 	const body = (
 		<>
-			<div className='flex items-start justify-between gap-4'>
+			<div className='flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4'>
 				<div className='flex min-w-0 items-start gap-3'>
 				<DeviceImage productName={device.productName} name={title} />
 				<div className='min-w-0'>
@@ -465,7 +462,7 @@ function DeviceCard({
 						<p className='mt-1 text-sm text-muted'>{device.productName}</p>
 					) : null}
 					{open ? (
-						<p className='mt-1 font-mono text-xs text-muted'>{device.sn}</p>
+						<p className='mt-1 break-all font-mono text-xs text-muted'>{device.sn}</p>
 					) : null}
 					{device.fromRoomName ? (
 						<p className='mt-1 text-sm text-muted'>Раніше: {device.fromRoomName}</p>
@@ -477,7 +474,7 @@ function DeviceCard({
 					) : null}
 				</div>
 				</div>
-				<div className='flex shrink-0 items-center gap-3'>
+				<div className='flex shrink-0 items-center justify-between gap-3 sm:justify-end'>
 					<Status tone={online ? 'success' : 'neutral'}>
 						{online ? 'Онлайн' : 'Офлайн'}
 					</Status>
@@ -508,6 +505,32 @@ function DeviceCard({
 					<p className='text-sm text-muted'>Завантаження показників</p>
 				) : null}
 
+				{snapshot?.family === 'generator' ? (
+					<div>
+						<Metric
+							label='Паливо'
+							value={metricValue(snapshot.soc)}
+							unit={snapshot.soc !== null ? '%' : undefined}
+						/>
+						<div className='mt-6 grid grid-cols-2 gap-4'>
+							<Metric
+								label='Потужність'
+								value={metricValue(snapshot.wattsOut)}
+								unit={snapshot.wattsOut !== null ? 'Вт' : undefined}
+							/>
+							<Metric
+								label='Мотор'
+								value={
+									snapshot.motorOn === null
+										? '—'
+										: snapshot.motorOn
+											? 'Працює'
+											: 'Зупинено'
+								}
+							/>
+						</div>
+					</div>
+				) : null}
 				{snapshot?.family === 'plug' ? (
 					<div>
 						<Metric
@@ -528,7 +551,7 @@ function DeviceCard({
 						</div>
 					</div>
 				) : null}
-				{snapshot && snapshot.family !== 'plug' ? (
+				{snapshot && snapshot.family !== 'plug' && snapshot.family !== 'generator' ? (
 					<div>
 						{snapshot.soc !== null ? (
 							<div>
@@ -586,7 +609,7 @@ function DeviceCard({
 	return (
 		<article
 			data-guide={guide ? 'device' : undefined}
-			className={`flex h-full flex-col rounded-xl border border-line p-6 ${
+			className={`flex h-full min-w-0 flex-col rounded-xl border border-line p-4 sm:p-6 ${
 				inset ? 'bg-background' : 'bg-surface'
 			}`}
 		>
@@ -610,14 +633,21 @@ function groupDevices(devices: PlacedDevice[], rooms: RoomRecord[]) {
 	if (rooms.length === 0) {
 		return [{ id: 'all', name: null as string | null, devices }]
 	}
-	const groups = rooms.map(room => ({
+	const ordered = [
+		...rooms.filter(room => room.name !== 'Неактивні'),
+		...rooms.filter(room => room.name === 'Неактивні'),
+	]
+	const groups = ordered.map(room => ({
 		id: room.id,
 		name: room.name,
 		devices: devices.filter(device => device.roomId === room.id),
 	}))
 	const loose = devices.filter(device => !device.roomId)
 	if (loose.length > 0) {
-		groups.push({ id: 'none', name: 'Без кімнати', devices: loose })
+		const inactiveIndex = groups.findIndex(group => group.name === 'Неактивні')
+		const looseGroup = { id: 'none', name: 'Без кімнати', devices: loose }
+		if (inactiveIndex >= 0) groups.splice(inactiveIndex, 0, looseGroup)
+		else groups.push(looseGroup)
 	}
 	return groups
 }
@@ -626,6 +656,9 @@ function outletFor(snapshot: ReturnType<typeof readSnapshot> | null) {
 	if (!snapshot) return null
 	if (snapshot.family === 'plug' && snapshot.plugOn !== null) {
 		return { action: 'socket', enabled: snapshot.plugOn, label: 'Розетка' }
+	}
+	if (snapshot.family === 'generator' && snapshot.motorOn !== null) {
+		return { action: 'motor', enabled: snapshot.motorOn, label: 'Мотор' }
 	}
 	if (
 		(snapshot.family === 'legacy' || snapshot.family === 'delta3') &&

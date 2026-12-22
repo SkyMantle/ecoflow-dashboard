@@ -169,6 +169,12 @@ export function DevicePanel({
 								busyAction={busyAction}
 								sendControl={sendControl}
 							/>
+						) : snapshot.family === 'generator' ? (
+							<GeneratorControls
+								snapshot={snapshot}
+								busyAction={busyAction}
+								sendControl={sendControl}
+							/>
 						) : (
 						<CollapsibleSection title='Стан' summary={usageSummary(snapshot)}>
 							<div className='grid grid-cols-2 gap-6 md:grid-cols-3'>
@@ -273,6 +279,108 @@ export function DevicePanel({
 }
 
 type SendControl = (action: string, value: number, label: string) => void
+
+function GeneratorControls({
+	snapshot,
+	busyAction,
+	sendControl,
+}: {
+	snapshot: PowerSnapshot
+	busyAction: string | null
+	sendControl: SendControl
+}) {
+	return (
+		<>
+			<CollapsibleSection title='Стан' summary={usageSummary(snapshot)}>
+				<div className='grid grid-cols-2 gap-6 md:grid-cols-3'>
+					<Metric
+						label='Паливо'
+						value={metricValue(snapshot.soc)}
+						unit={snapshot.soc !== null ? '%' : undefined}
+					/>
+					<Metric
+						label='Потужність'
+						value={metricValue(snapshot.wattsOut)}
+						unit={snapshot.wattsOut !== null ? 'Вт' : undefined}
+					/>
+					<Metric
+						label='Вихід AC'
+						value={metricValue(snapshot.acOutputWatts)}
+						unit={snapshot.acOutputWatts !== null ? 'Вт' : undefined}
+					/>
+					<Metric
+						label='Напруга'
+						value={metricValue(snapshot.volts)}
+						unit={snapshot.volts !== null ? 'В' : undefined}
+					/>
+					{snapshot.temperature !== null ? (
+						<Metric
+							label='Температура'
+							value={metricValue(snapshot.temperature)}
+							unit='°C'
+						/>
+					) : null}
+					<Metric
+						label='Залишок'
+						value={
+							snapshot.remainMinutes === null
+								? '—'
+								: formatMinutes(snapshot.remainMinutes)
+						}
+					/>
+				</div>
+			</CollapsibleSection>
+			<CollapsibleSection
+				title='Керування'
+				summary={usageSummary(snapshot)}
+				pinned={
+					<OutputRow
+						label='Мотор'
+						description='Запуск і зупинка генератора'
+						enabled={snapshot.motorOn === true}
+						busy={busyAction === 'motor'}
+						onToggle={next =>
+							sendControl(
+								'motor',
+								next ? 1 : 0,
+								next ? 'Мотор запущено' : 'Мотор зупинено',
+							)
+						}
+					/>
+				}
+			>
+				<div className='space-y-6'>
+					<OutputRow
+						label='Мотор'
+						description='Запуск і зупинка генератора'
+						enabled={snapshot.motorOn === true}
+						busy={busyAction === 'motor'}
+						onToggle={next =>
+							sendControl(
+								'motor',
+								next ? 1 : 0,
+								next ? 'Мотор запущено' : 'Мотор зупинено',
+							)
+						}
+					/>
+					<OutputRow
+						label='Розетки 220 В'
+						description='AC-вихід генератора'
+						enabled={snapshot.acOn === true}
+						busy={busyAction === 'ac'}
+						onToggle={next =>
+							sendControl(
+								'ac',
+								next ? 1 : 0,
+								next ? 'Розетки увімкнено' : 'Розетки вимкнено',
+							)
+						}
+					/>
+				</div>
+			</CollapsibleSection>
+		</>
+	)
+}
 
 function PlugControls({
 	snapshot,
