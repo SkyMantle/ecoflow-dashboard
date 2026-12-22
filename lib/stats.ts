@@ -50,11 +50,16 @@ export async function recordSample(sn: string, quota: Quota) {
 }
 
 export async function readDeviceStats(sn: string): Promise<DeviceStats> {
-	return summarize(await listPowerSamples(sn))
+	return summarize(await listPowerSamples(sn), kindFromSerial(sn))
 }
 
-function summarize(rows: PowerSampleRow[]): DeviceStats {
-	const kind = (rows.at(-1)?.kind as DeviceKind | undefined) ?? 'station'
+function kindFromSerial(sn: string): DeviceKind {
+	if (sn.startsWith('HW52')) return 'socket'
+	if (sn.startsWith('DG21') || sn.startsWith('DGEB')) return 'generator'
+	return 'station'
+}
+
+function summarize(rows: PowerSampleRow[], kind: DeviceKind): DeviceStats {
 	let consumedWh = 0
 	let chargedWh = 0
 	let activeMs = 0

@@ -32,6 +32,8 @@ export interface PowerSnapshot {
 	charging: boolean | null
 	volts: number | null
 	amps: number | null
+	acInVolts: number | null
+	acOutVolts: number | null
 	brightness: number | null
 }
 
@@ -182,6 +184,8 @@ export function readSnapshot(quota: Quota): PowerSnapshot {
 			? millivolts(quota, 'pd.acVol')
 			: pickNumber(quota, ['2_1.volt']),
 		amps: generator ? scaled(quota, 'pd.acCur', 1000) : scaled(quota, '2_1.current', 1000),
+		acInVolts: generator ? null : stationVolts(quota, ['inv.acInVol']),
+		acOutVolts: generator ? null : stationVolts(quota, ['inv.invOutVol', 'inv.outVol']),
 		brightness: brightnessPercent(pickNumber(quota, ['2_1.brightness'])),
 	}
 }
@@ -192,17 +196,15 @@ function millivolts(quota: Quota, key: string) {
 	return value > 1000 ? Math.round(value / 100) / 10 : value
 }
 
+function stationVolts(quota: Quota, keys: readonly string[]) {
+	const value = pickNumber(quota, keys)
+	if (value === null) return null
+	return value > 1000 ? Math.round(value / 100) / 10 : value
+}
+
 export function deviceKind(quota: Quota): DeviceKind {
 	if (familyOf(quota) === 'plug') return 'socket'
 	if (familyOf(quota) === 'generator') return 'generator'
-	const joined = Object.keys(quota).join(' ').toLowerCase()
-	if (
-		joined.includes('oil') ||
-		joined.includes('generator') ||
-		joined.includes('motor')
-	) {
-		return 'generator'
-	}
 	return 'station'
 }
 

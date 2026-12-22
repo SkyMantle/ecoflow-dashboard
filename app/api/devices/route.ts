@@ -6,6 +6,7 @@ import { getDeviceList } from '@/lib/ecoflow'
 import { placeDevices } from '@/lib/rooms'
 
 export const dynamic = 'force-dynamic'
+export const maxDuration = 30
 
 export async function GET() {
 	try {

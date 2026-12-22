@@ -8,6 +8,7 @@ import { HttpError } from '@/lib/http-error'
 import { parseSerial } from '@/lib/serial'
 
 export const dynamic = 'force-dynamic'
+export const maxDuration = 30
 
 export async function GET() {
 	try {

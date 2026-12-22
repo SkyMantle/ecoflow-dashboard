@@ -218,6 +218,16 @@ export function DevicePanel({
 									value={metricValue(snapshot.acOutputWatts)}
 									unit={snapshot.acOutputWatts !== null ? 'Вт' : undefined}
 								/>
+								<Metric
+									label='Напруга входу'
+									value={metricValue(snapshot.acInVolts)}
+									unit={snapshot.acInVolts !== null ? 'В' : undefined}
+								/>
+								<Metric
+									label='Напруга виходу'
+									value={metricValue(snapshot.acOutVolts)}
+									unit={snapshot.acOutVolts !== null ? 'В' : undefined}
+								/>
 								{snapshot.temperature !== null ? (
 									<Metric
 										label='Температура'
