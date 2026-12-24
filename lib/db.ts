@@ -3,6 +3,7 @@ import { mkdirSync } from 'fs'
 import path from 'path'
 import { DatabaseSync } from 'node:sqlite'
 import { neon } from '@neondatabase/serverless'
+import type { DailyReading, ServiceEntry } from '@/lib/device-history'
 
 export interface UserRecord {
 	id: string
@@ -739,12 +740,100 @@ export async function recordAudit(entry: {
 	await pruneAuditIfDue()
 }
 
-export async function latestSampleAt(sn: string) {
-	const row = await one<{ at: number | string }>(
-		'select at from power_samples where sn = ? order by at desc limit 1',
+export async function sampleStatus(sn: string) {
+	await ensureHistory()
+	const row = await one<{ at: unknown; measured: unknown; offline: unknown }>(
+		`select (select max(at) from power_samples where sn = d.sn) as at,
+		        (select at from device_daily where sn = d.sn and source <> 'manual'
+		         order by day desc, at desc limit 1) as measured,
+		        p.offline_since as offline
+		 from device_accounts d left join device_presence p on p.sn = d.sn
+		 where d.sn = ?`,
 		[sn],
 	)
-	return row ? Number(row.at) : null
+	return {
+		known: Boolean(row),
+		offline: row?.offline != null,
+		last: asNumber(row?.at),
+		measured: asNumber(row?.measured),
+	}
+}
+
+let historyReady: Promise<void> | undefined
+
+function ensureHistory() {
+	historyReady ??= runBatch([
+		{
+			text: `create table if not exists device_daily (
+				sn text not null, day text not null, source text not null,
+				at bigint not null, value double precision not null, cycles integer,
+				primary key (sn, day, source)
+			)`,
+			params: [],
+		},
+		{
+			text: `create table if not exists generator_service (
+				sn text not null, at bigint not null, user_id text not null,
+				motor_minutes bigint not null, interval_hours integer, note text not null,
+				primary key (sn, at)
+			)`,
+			params: [],
+		},
+	]).catch(error => {
+		historyReady = undefined
+		throw error
+	})
+	return historyReady
+}
+
+const HISTORY_MS = 200 * 86400000
+
+function dailyStatement(sn: string, reading: DailyReading) {
+	return {
+		text: `insert into device_daily (sn, day, source, at, value, cycles)
+			values (?, ?, ?, ?, ?, ?)
+			on conflict(sn, day, source) do update set
+				at = excluded.at, value = excluded.value, cycles = excluded.cycles
+			where excluded.at >= device_daily.at`,
+		params: [sn, reading.day, reading.source, reading.at, reading.value, reading.cycles],
+	}
+}
+
+export async function saveDailyReading(sn: string, reading: DailyReading) {
+	await ensureHistory()
+	const { text, params } = dailyStatement(sn, reading)
+	await run(text, params)
+}
+
+export async function listDailyReadings(sn: string): Promise<DailyReading[]> {
+	await ensureHistory()
+	const rows = await many<DailyReading>(
+		`select day, source, at, value, cycles from device_daily
+		 where sn = ? and at >= ? order by day desc,
+		 case when source like 'factory-%' then 0 when source = 'soh' then 1
+		      when source = 'manual' then 3 else 2 end, at desc`,
+		[sn, Date.now() - HISTORY_MS],
+	)
+	return rows.map(row => ({ ...row, at: Number(row.at), value: Number(row.value) }))
+}
+
+export async function saveService(sn: string, userId: string, entry: ServiceEntry) {
+	await ensureHistory()
+	await run(
+		`insert into generator_service (sn, at, user_id, motor_minutes, interval_hours, note)
+		 values (?, ?, ?, ?, ?, ?)`,
+		[sn, entry.at, userId, entry.motorMinutes, entry.intervalHours, entry.note],
+	)
+}
+
+export async function listServices(sn: string): Promise<ServiceEntry[]> {
+	await ensureHistory()
+	const rows = await many<ServiceEntry>(
+		`select at, motor_minutes as "motorMinutes", interval_hours as "intervalHours", note
+		 from generator_service where sn = ? order by at desc limit 20`,
+		[sn],
+	)
+	return rows.map(row => ({ ...row, at: Number(row.at), motorMinutes: Number(row.motorMinutes) }))
 }
 
 export async function insertPowerSample(sample: {
@@ -755,20 +844,30 @@ export async function insertPowerSample(sample: {
 	wattsIn: number | null
 	wattsOut: number | null
 	charging: boolean | null
-}) {
-	await run(
-		`insert into power_samples (sn, at, kind, soc, watts_in, watts_out, charging)
-		 values (?, ?, ?, ?, ?, ?, ?)`,
-		[
-			sample.sn,
-			sample.at,
-			sample.kind,
-			sample.soc,
-			sample.wattsIn,
-			sample.wattsOut,
-			sample.charging === null ? null : sample.charging ? 1 : 0,
-		],
-	)
+}, reading: DailyReading | null, pruneBefore: number) {
+	await ensureHistory()
+	const statements: { text: string; params: unknown[] }[] = [
+		{ text: 'delete from power_samples where at < ?', params: [pruneBefore] },
+		{
+			text: 'delete from device_daily where sn = ? and at < ?',
+			params: [sample.sn, sample.at - HISTORY_MS],
+		},
+		{
+			text: `insert into power_samples (sn, at, kind, soc, watts_in, watts_out, charging)
+			 values (?, ?, ?, ?, ?, ?, ?)`,
+			params: [
+				sample.sn,
+				sample.at,
+				sample.kind,
+				sample.soc,
+				sample.wattsIn,
+				sample.wattsOut,
+				sample.charging === null ? null : sample.charging ? 1 : 0,
+			],
+		},
+	]
+	if (reading) statements.push(dailyStatement(sample.sn, reading))
+	await runBatch(statements)
 }
 
 export async function listPowerSamples(sn: string) {
@@ -785,10 +884,6 @@ export async function listPowerSamples(sn: string) {
 		watts_out: asNumber(row.watts_out),
 		charging: asNumber(row.charging),
 	}))
-}
-
-export async function prunePowerSamples(before: number) {
-	await run('delete from power_samples where at < ?', [before])
 }
 
 export interface RoomRecord {

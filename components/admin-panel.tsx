@@ -64,6 +64,8 @@ const actionLabel: Record<string, string> = {
 	grant_room_right: 'Надано право створювати кімнати',
 	revoke_room_right: 'Забрано право створювати кімнати',
 	low_charge: 'Попередження: низький заряд',
+	battery_soh: 'Внесено стан акумулятора',
+	generator_service: 'Виконано ТО генератора',
 }
 
 type Tool =

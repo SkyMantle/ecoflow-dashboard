@@ -138,6 +138,24 @@ export function DevicePanel({
 
 	return (
 		<PageFrame width='narrow'>
+			<Link
+				href='/'
+				aria-label='До списку'
+				className='fixed left-0 top-1/2 z-20 flex h-28 w-8 -translate-y-1/2 items-center justify-center rounded-r-lg border border-l-0 border-line bg-surface text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent'
+			>
+				<svg
+					viewBox='0 0 16 16'
+					aria-hidden='true'
+					className='size-4'
+					fill='none'
+					stroke='currentColor'
+					strokeWidth='1.75'
+					strokeLinecap='round'
+					strokeLinejoin='round'
+				>
+					<path d='M10 3 5 8l5 5' />
+				</svg>
+			</Link>
 			<AccountBar viewer={viewer} />
 			<Link href='/' className={textLinkClass}>
 				До списку
@@ -288,9 +306,9 @@ export function DevicePanel({
 							</p>
 						) : null}
 
-						<DeviceStatsPanel sn={sn} />
 					</>
 				) : null}
+				{!loading ? <DeviceStatsPanel key={sn} sn={sn} admin={viewer.role === 'admin'} /> : null}
 			</div>
 		</PageFrame>
 	)

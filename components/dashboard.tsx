@@ -4,7 +4,10 @@ import Link from 'next/link'
 import { useEffect, useState, type FormEvent } from 'react'
 import { AccountBar } from '@/components/account-bar'
 import { BoardMenu } from '@/components/board-menu'
+import { BoardPosition, useBoardDisclosure, useBoardPosition } from '@/components/board-position'
+import { CollapsePanel } from '@/components/collapse-panel'
 import { usageSummary } from '@/components/collapsible-section'
+import { DeviceGrid } from '@/components/device-grid'
 import { DeviceImage } from '@/components/device-image'
 import { GuideTour } from '@/components/guide-tour'
 import { OutletSwitch } from '@/components/outlet-switch'
@@ -147,6 +150,8 @@ export function Dashboard({ viewer }: { viewer: SessionUser }) {
 		}) ?? []
 
 	const listReady = devices !== null
+	const position = useBoardPosition(viewer.id, listReady)
+	const returning = position.returning
 
 	useEffect(() => {
 		if (!listReady) return
@@ -156,7 +161,7 @@ export function Dashboard({ viewer }: { viewer: SessionUser }) {
 			.then(data => {
 				if (cancelled) return
 				setGuideHidden(data.hidden)
-				if (forced || !data.hidden) setGuideOpen(true)
+				if (forced || (!returning && !data.hidden)) setGuideOpen(true)
 			})
 			.catch(() => {
 				if (!cancelled && forced) setGuideOpen(true)
@@ -164,7 +169,7 @@ export function Dashboard({ viewer }: { viewer: SessionUser }) {
 		return () => {
 			cancelled = true
 		}
-	}, [listReady])
+	}, [listReady, returning])
 
 	return (
 		<PageFrame>
@@ -254,11 +259,13 @@ export function Dashboard({ viewer }: { viewer: SessionUser }) {
 					</p>
 				) : null}
 
+				<BoardPosition.Provider value={position}>
 				{devices && devices.length > 0
 					? groupDevices(devices, rooms).map(group =>
 							group.name ? (
 								<RoomBlock
 									key={group.id}
+									id={group.id}
 									name={group.name}
 									kind={group.id === 'none' ? 'loose' : 'room'}
 									devices={group.devices}
@@ -274,20 +281,23 @@ export function Dashboard({ viewer }: { viewer: SessionUser }) {
 									}
 								/>
 							) : (
-								<ul key={group.id} className='grid min-w-0 gap-4 md:grid-cols-2'>
-									{group.devices.map(device => (
-										<li key={device.sn} className='min-w-0'>
+								<DeviceGrid
+									key={group.id}
+									items={group.devices.map(device => ({
+										key: device.sn,
+										node: (
 											<DeviceCard
 												device={device}
 												quota={quotas[device.sn]}
 												onOutletChanged={() => refreshSerial(device.sn)}
 											/>
-										</li>
-									))}
-								</ul>
+										),
+									}))}
+								/>
 							),
 						)
 					: null}
+				</BoardPosition.Provider>
 			</div>
 			<GuideTour
 				open={guideOpen}
@@ -369,6 +379,7 @@ function RoomDialog({
 }
 
 function RoomBlock({
+	id,
 	name,
 	kind,
 	devices,
@@ -377,6 +388,7 @@ function RoomBlock({
 	guide,
 	defaultOpen = true,
 }: {
+	id: string
 	name: string
 	kind: 'room' | 'loose'
 	devices: PlacedDevice[]
@@ -385,7 +397,7 @@ function RoomBlock({
 	guide?: 'room' | 'inactive'
 	defaultOpen?: boolean
 }) {
-	const [open, setOpen] = useState(defaultOpen)
+	const { open, toggle } = useBoardDisclosure(`room:${id}`, defaultOpen)
 	const online = devices.filter(device => device.online === 1).length
 	const summary =
 		devices.length === 0
@@ -400,8 +412,8 @@ function RoomBlock({
 			<button
 				type='button'
 				aria-expanded={open}
-				onClick={() => setOpen(value => !value)}
-				className='flex w-full items-start justify-between gap-4 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent'
+				onClick={toggle}
+				className='disclosure-header flex w-full items-start justify-between gap-4 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent'
 			>
 				<span className='min-w-0'>
 					<span className='block text-xs font-medium text-muted'>
@@ -412,20 +424,21 @@ function RoomBlock({
 					</h2>
 					<span className='mt-2 block text-sm text-muted'>{summary}</span>
 				</span>
-				<span className='shrink-0 pt-1 text-sm font-semibold text-accent'>
+				<span className='disclosure-toggle shrink-0 pt-1 text-sm font-semibold text-accent'>
 					{open ? 'Згорнути' : 'Розгорнути'}
 				</span>
 			</button>
-			{open ? (
+			<CollapsePanel open={open}>
 				<div className='mt-5'>
 					{devices.length === 0 ? (
 						<p className='text-sm leading-6 text-muted'>
 							У цій кімнаті ще немає пристроїв.
 						</p>
 					) : (
-						<ul className='grid min-w-0 gap-4 md:grid-cols-2'>
-							{devices.map(device => (
-								<li key={device.sn} className='min-w-0'>
+						<DeviceGrid
+							items={devices.map(device => ({
+								key: device.sn,
+								node: (
 									<DeviceCard
 										device={device}
 										quota={quotas[device.sn]}
@@ -433,12 +446,12 @@ function RoomBlock({
 										inset
 										guide={device.sn === devices[0]?.sn && guide === 'room'}
 									/>
-								</li>
-							))}
-						</ul>
+								),
+							}))}
+						/>
 					)}
 				</div>
-			) : null}
+			</CollapsePanel>
 		</section>
 	)
 }
@@ -468,57 +481,68 @@ function DeviceCard({
 	const snapshot = quota?.data ? readSnapshot(quota.data) : null
 	const title = (device.deviceName || device.productName || 'Станція EcoFlow').trim()
 	const canOpen = online && snapshot !== null
-	const [open, setOpen] = useState(true)
+	const { open, toggle, remember } = useBoardDisclosure(`device:${device.sn}`)
 	const keepSwitch = snapshot?.kind === 'socket' || snapshot?.kind === 'generator'
+	const outlet = outletFor(snapshot)
 
 	const body = (
 		<>
-			<div className='flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4'>
-				<div className='flex min-w-0 items-start gap-3'>
-				<DeviceImage productName={device.productName} name={title} />
-				<div className='min-w-0'>
-					{canOpen ? (
-						<Link
-							href={`/device/${encodeURIComponent(device.sn)}`}
-							className='block truncate rounded-md text-base font-semibold text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent'
-						>
-							{title}
-						</Link>
-					) : (
-						<h2 className='truncate text-base font-semibold text-foreground'>{title}</h2>
-					)}
-					{open && device.productName ? (
-						<p className='mt-1 text-sm text-muted'>{device.productName}</p>
-					) : null}
-					{open ? (
-						<p className='mt-1 break-all font-mono text-xs text-muted'>{device.sn}</p>
-					) : null}
-					{device.fromRoomName ? (
-						<p className='mt-1 text-sm text-muted'>Раніше: {device.fromRoomName}</p>
-					) : null}
-					{!open && snapshot ? (
-						<p className='mt-2 text-sm font-medium text-foreground'>
-							{usageSummary(snapshot)}
-						</p>
-					) : null}
-				</div>
-				</div>
-				<div className='flex shrink-0 items-center justify-between gap-3 sm:justify-end'>
+			<div className='flex items-start gap-2'>
+				<div className='flex shrink-0 flex-col items-center gap-2'>
+					<DeviceImage productName={device.productName} name={title} />
 					<Status tone={online ? 'success' : 'neutral'}>
 						{online ? 'Онлайн' : 'Офлайн'}
 					</Status>
-					<button
-						type='button'
-						aria-expanded={open}
-						onClick={() => setOpen(value => !value)}
-						className='text-sm font-semibold text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-md'
-					>
-						{open ? 'Згорнути' : 'Розгорнути'}
-					</button>
+				</div>
+				<div className='min-w-0 flex-1'>
+					<div className='flex items-center justify-between gap-1'>
+						{canOpen ? (
+							<Link
+								href={`/device/${encodeURIComponent(device.sn)}`}
+								onNavigate={() => remember(device.sn)}
+								className='min-w-0 rounded-md text-base font-semibold text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent'
+							>
+								{title}
+							</Link>
+						) : (
+							<h2 className='min-w-0 text-base font-semibold text-foreground'>{title}</h2>
+						)}
+						<button
+							type='button'
+							aria-expanded={open}
+							onClick={toggle}
+							className='disclosure-toggle min-w-0 shrink-0 text-sm font-semibold text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent'
+						>
+							<span className='grid justify-items-end'>
+								<span className={`col-start-1 row-start-1 ${open ? '' : 'invisible'}`}>
+									Згорнути
+								</span>
+								<span className={`col-start-1 row-start-1 ${open ? 'invisible' : ''}`}>
+									Розгорнути
+								</span>
+							</span>
+						</button>
+					</div>
+					<CollapsePanel open={open}>
+						{device.productName ? (
+							<p className='mt-1 text-sm text-muted'>{device.productName}</p>
+						) : null}
+						<p className='mt-1 break-all font-mono text-xs text-muted'>{device.sn}</p>
+					</CollapsePanel>
+					{device.fromRoomName ? (
+						<p className='mt-1 text-sm text-muted'>Раніше: {device.fromRoomName}</p>
+					) : null}
+					{snapshot ? (
+						<CollapsePanel open={!open}>
+							<p className='mt-1 text-sm font-medium text-foreground'>
+								{usageSummary(snapshot)}
+							</p>
+						</CollapsePanel>
+					) : null}
 				</div>
 			</div>
 
-			{open ? (
+			<CollapsePanel open={open}>
 			<div className='mt-6'>
 				{!online ? (
 					<p className='text-sm leading-6 text-muted'>
@@ -631,6 +655,7 @@ function DeviceCard({
 					<p className='mt-6'>
 						<Link
 							href={`/device/${encodeURIComponent(device.sn)}`}
+							onNavigate={() => remember(device.sn)}
 							className='text-sm font-semibold text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-md'
 						>
 							{snapshot.controllable ? 'Керування' : 'Стан'}
@@ -638,21 +663,31 @@ function DeviceCard({
 					</p>
 				) : null}
 			</div>
+			{online && outlet && !keepSwitch ? (
+				<div className='mt-6 border-t border-line pt-4' data-guide={guide ? 'switch' : undefined}>
+					<OutletSwitch
+						sn={device.sn}
+						action={outlet.action}
+						enabled={outlet.enabled}
+						label={outlet.label}
+						onChanged={onOutletChanged}
+					/>
+				</div>
 			) : null}
+			</CollapsePanel>
 		</>
 	)
 
-	const outlet = outletFor(snapshot)
-
 	return (
 		<article
+			id={`device-${device.sn}`}
 			data-guide={guide ? 'device' : undefined}
-			className={`flex h-full min-w-0 flex-col rounded-xl border border-line p-4 sm:p-6 ${
+			className={`flex min-w-0 flex-col rounded-xl border border-line p-4 sm:p-6 ${
 				inset ? 'bg-background' : 'bg-surface'
 			}`}
 		>
 			{body}
-			{online && outlet && (open || keepSwitch) ? (
+			{online && outlet && keepSwitch ? (
 				<div className='mt-6 border-t border-line pt-4' data-guide={guide ? 'switch' : undefined}>
 					<OutletSwitch
 						sn={device.sn}

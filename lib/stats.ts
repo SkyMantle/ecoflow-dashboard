@@ -1,11 +1,14 @@
 import {
 	insertPowerSample,
-	latestSampleAt,
+	listDailyReadings,
 	listPowerSamples,
-	prunePowerSamples,
+	listServices,
+	saveDailyReading,
+	sampleStatus,
 	type PowerSampleRow,
 } from '@/lib/db'
-import { deviceKind, readSnapshot, type DeviceKind, type Quota } from '@/lib/quota'
+import { dailyReading, kindFromSerial, summarizeHistory, type ServiceEntry } from '@/lib/device-history'
+import { readSnapshot, type DeviceKind, type Quota } from '@/lib/quota'
 
 const SAMPLE_GAP_MS = 55_000
 const MAX_INTEGRATE_MS = 3 * 60_000
@@ -18,7 +21,7 @@ export interface ChargeSession {
 	energyWh: number
 }
 
-export interface DeviceStats {
+interface PowerStats {
 	kind: DeviceKind
 	sampleCount: number
 	from: number | null
@@ -31,35 +34,47 @@ export interface DeviceStats {
 	capacitySamples: number
 }
 
+export interface DeviceStats extends PowerStats {
+	history: ReturnType<typeof summarizeHistory>
+	services: ServiceEntry[]
+}
+
 export async function recordSample(sn: string, quota: Quota) {
 	const now = Date.now()
-	const last = await latestSampleAt(sn)
-	if (last !== null && now - last < SAMPLE_GAP_MS) return
+	const { last, measured, offline, known } = await sampleStatus(sn)
+	// The quota endpoint can return the last cached values for an offline device.
+	if (!known || offline) return
+	const reading = measured === null || now - measured >= SAMPLE_GAP_MS
+		? dailyReading(sn, quota, now)
+		: null
+	if (last !== null && now - last < SAMPLE_GAP_MS) {
+		if (reading) await saveDailyReading(sn, reading)
+		return
+	}
 
 	const snapshot = readSnapshot(quota)
-	await prunePowerSamples(now - RETAIN_MS)
 	await insertPowerSample({
 		sn,
 		at: now,
-		kind: deviceKind(quota),
+		kind: snapshot.kind,
 		soc: snapshot.soc,
 		wattsIn: snapshot.wattsIn,
 		wattsOut: snapshot.wattsOut,
 		charging: snapshot.charging,
-	})
+	}, reading, now - RETAIN_MS)
 }
 
 export async function readDeviceStats(sn: string): Promise<DeviceStats> {
-	return summarize(await listPowerSamples(sn), kindFromSerial(sn))
+	const kind = kindFromSerial(sn)
+	const [samples, readings, services] = await Promise.all([
+		listPowerSamples(sn),
+		kind === 'socket' ? [] : listDailyReadings(sn),
+		kind === 'generator' ? listServices(sn) : [],
+	])
+	return { ...summarize(samples, kind), history: summarizeHistory(readings), services }
 }
 
-function kindFromSerial(sn: string): DeviceKind {
-	if (sn.startsWith('HW52')) return 'socket'
-	if (sn.startsWith('DG21') || sn.startsWith('DGEB')) return 'generator'
-	return 'station'
-}
-
-function summarize(rows: PowerSampleRow[], kind: DeviceKind): DeviceStats {
+function summarize(rows: PowerSampleRow[], kind: DeviceKind): PowerStats {
 	let consumedWh = 0
 	let chargedWh = 0
 	let activeMs = 0
@@ -87,7 +102,7 @@ function summarize(rows: PowerSampleRow[], kind: DeviceKind): DeviceStats {
 		consumedWh += wattsOut * hours
 		if (wattsOut > 5) activeMs += elapsed
 
-		if (previous.charging === 1) {
+		if (kind === 'station' && previous.charging === 1) {
 			const added = wattsIn * hours
 			chargedWh += added
 			if (!open) {
@@ -106,7 +121,7 @@ function summarize(rows: PowerSampleRow[], kind: DeviceKind): DeviceStats {
 			open = null
 		}
 
-		if (previous.soc !== null && current.soc !== null) {
+		if (kind === 'station' && previous.soc !== null && current.soc !== null) {
 			if (!segmentStart || segmentStart.soc === null) {
 				segmentStart = previous
 				segmentNetWh = 0

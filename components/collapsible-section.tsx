@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, type ReactNode } from 'react'
+import { CollapsePanel } from '@/components/collapse-panel'
 
 export function CollapsibleSection({
 	title,
@@ -20,22 +21,30 @@ export function CollapsibleSection({
 				type='button'
 				aria-expanded={open}
 				onClick={() => setOpen(value => !value)}
-				className='flex w-full items-center justify-between gap-4 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent'
+				className='disclosure-header flex w-full items-center justify-between gap-4 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent'
 			>
 				<span className='min-w-0'>
 					<h2 className='text-base font-semibold text-foreground'>{title}</h2>
-					{!open && summary ? (
-						<span className='mt-2 block text-sm font-medium text-foreground'>
-							{summary}
-						</span>
+					{summary ? (
+						<CollapsePanel open={!open}>
+							<span className='mt-2 block text-sm font-medium text-foreground'>
+								{summary}
+							</span>
+						</CollapsePanel>
 					) : null}
 				</span>
-				<span className='shrink-0 text-sm font-semibold text-accent'>
+				<span className='disclosure-toggle shrink-0 text-sm font-semibold text-accent'>
 					{open ? 'Згорнути' : 'Розгорнути'}
 				</span>
 			</button>
-			{open ? <div className='mt-5'>{children}</div> : null}
-			{!open && pinned ? <div className='mt-4'>{pinned}</div> : null}
+			<CollapsePanel open={open}>
+				<div className='mt-5'>{children}</div>
+			</CollapsePanel>
+			{pinned ? (
+				<CollapsePanel open={!open}>
+					<div className='mt-4'>{pinned}</div>
+				</CollapsePanel>
+			) : null}
 		</section>
 	)
 }

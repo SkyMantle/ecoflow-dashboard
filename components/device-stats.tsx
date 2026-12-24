@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from 'react'
 import { CollapsibleSection } from '@/components/collapsible-section'
-import { Metric } from '@/components/ui'
+import { DeviceHistoryPanel, MotorPeriods } from '@/components/device-history'
+import { Metric, Notice } from '@/components/ui'
 import { formatMinutes, formatNumber } from '@/lib/quota'
 import { requestJson } from '@/lib/request-json'
 import type { ChargeSession, DeviceStats } from '@/lib/stats'
@@ -13,18 +14,23 @@ const kindLabel = {
 	socket: 'Розетка',
 } as const
 
-export function DeviceStatsPanel({ sn }: { sn: string }) {
+export function DeviceStatsPanel({ sn, admin }: { sn: string; admin: boolean }) {
 	const [stats, setStats] = useState<DeviceStats | null>(null)
+	const [error, setError] = useState(false)
+	const [revision, setRevision] = useState(0)
+	const endpoint = `/api/devices/${encodeURIComponent(sn)}/stats`
 
 	useEffect(() => {
 		let cancelled = false
 		const load = () => {
-			requestJson<DeviceStats>(`/api/devices/${encodeURIComponent(sn)}/stats`)
+			requestJson<DeviceStats>(endpoint)
 				.then(data => {
-					if (!cancelled) setStats(data)
+					if (cancelled) return
+					setStats(data)
+					setError(false)
 				})
 				.catch(() => {
-					if (!cancelled) setStats(null)
+					if (!cancelled) setError(true)
 				})
 		}
 		load()
@@ -33,26 +39,52 @@ export function DeviceStatsPanel({ sn }: { sn: string }) {
 			cancelled = true
 			window.clearInterval(id)
 		}
-	}, [sn])
+	}, [endpoint, revision])
 
-	if (!stats) return null
-	const battery = stats.kind !== 'socket'
+	async function save(body: Record<string, unknown>) {
+		await requestJson(endpoint, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(body),
+		})
+		setRevision(value => value + 1)
+	}
 
+	if (error) return <Notice tone='warning'>Не вдалося оновити статистику. Повторна спроба за хвилину.</Notice>
+	if (!stats) return <p className='text-sm text-muted'>Завантаження статистики…</p>
+
+	return (
+		<>
+			<DeviceHistoryPanel sn={sn} stats={stats} save={admin ? save : undefined} />
+			<PowerStatsPanel stats={stats} />
+		</>
+	)
+}
+
+function PowerStatsPanel({ stats }: { stats: DeviceStats }) {
+	const battery = stats.kind === 'station'
+	const generator = stats.kind === 'generator'
+	const energyLabel = generator ? 'Вироблено' : 'Спожито'
 	return (
 		<CollapsibleSection
 			title={`Статистика · ${kindLabel[stats.kind]}`}
-			summary={`Спожито ${formatEnergy(stats.consumedWh)} ${energyUnit(stats.consumedWh)}`}
+			summary={`${energyLabel} ${formatEnergy(stats.consumedWh)} ${energyUnit(stats.consumedWh)}`}
 		>
+			{generator ? (
+				<p className='mb-4 text-sm text-muted'>За зафіксованими замірами за останні 30 днів</p>
+			) : null}
 			<div className='grid grid-cols-2 gap-6'>
 				<Metric
-					label='Спожито'
-					value={formatEnergy(stats.consumedWh)}
-					unit={energyUnit(stats.consumedWh)}
+					label={energyLabel}
+					value={stats.sampleCount < 2 ? '—' : formatEnergy(stats.consumedWh)}
+					unit={stats.sampleCount < 2 ? undefined : energyUnit(stats.consumedWh)}
 				/>
-				<Metric
-					label={battery ? 'Час роботи' : 'Час під навантаженням'}
-					value={formatMinutes(Math.round(stats.activeMinutes))}
-				/>
+				<div>
+					<p className='text-xs font-medium text-muted'>{battery ? 'Час роботи' : 'Час під навантаженням'}</p>
+					<p className='mt-2 text-xl font-semibold leading-tight text-foreground tabular-nums'>
+						{stats.sampleCount < 2 ? '—' : formatMinutes(Math.round(stats.activeMinutes))}
+					</p>
+				</div>
 				{battery ? (
 					<Metric
 						label='Заряджено'
@@ -62,7 +94,7 @@ export function DeviceStatsPanel({ sn }: { sn: string }) {
 				) : null}
 				{battery ? (
 					<Metric
-						label='Середня ємність'
+						label='Оцінка за потужністю'
 						value={
 							stats.averageCapacityWh === null
 								? '—'
@@ -80,15 +112,16 @@ export function DeviceStatsPanel({ sn }: { sn: string }) {
 				{stats.sampleCount < 2
 					? battery
 						? 'Заміри тільки почалися. Споживання, заряджання й ємність з’являться після кількох хвилин роботи сторінки.'
-						: 'Заміри тільки почалися. Споживання з’явиться після кількох хвилин роботи сторінки.'
+						: 'Заміри тільки почалися. Статистика з’явиться після кількох хвилин роботи сторінки.'
 					: `Зібрано ${formatNumber(stats.sampleCount)} замірів.`}
 				{battery && stats.capacitySamples > 0
-					? ` Ємність порахована з ${formatNumber(stats.capacitySamples)} змін заряду.`
+					? ` Оцінка ємності за потужністю і змінами заряду (${formatNumber(stats.capacitySamples)}) не використовується для SOH.`
 					: ''}
 				{battery && stats.sampleCount >= 2 && stats.capacitySamples === 0
 					? ' Середня ємність з’явиться, коли заряд зміниться хоча б на 1%.'
 					: ''}
 			</p>
+			{generator ? <MotorPeriods history={stats.history} /> : null}
 			{battery ? <ChargeList sessions={stats.chargeSessions} /> : null}
 		</CollapsibleSection>
 	)
